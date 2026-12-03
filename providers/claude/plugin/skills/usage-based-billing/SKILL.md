@@ -17,6 +17,7 @@ Pair with:
 - `webhooks` — receive and verify `usage_balance.depleted`, and queue work instead of doing it in the handler.
 - `subscription-update` — plan changes. This skill overrides its proration defaults (see "Renewals and plan changes").
 - `sandbox-testing` — test cards and checkout in a sandbox account.
+- `usage-based-billing-ui` — show customers their balances with `@paddle/usage-billing-react` and paddle-ui components, and open Paddle's billing embed from a "Manage billing" button.
 
 ## Early access (beta) status and tooling
 
@@ -490,7 +491,7 @@ export async function getRemaining(cache: BalanceCache, customerId: string, unit
 - **Before the metered action**, call `getRemaining()`. `null` means the customer isn't subscribed to a plan with this unit. `0` or less means they've used their allowance, so do what you agreed with the user.
 - **When you write an outbox row**, call `cache.decrement()` with `quantity × rate`, so the cache stays close between refreshes. If an action has meters for more than one unit, decrement each unit's balance.
 - **Refresh the cache** when it's older than the TTL, when `usage_balance.depleted` arrives, and after a subscription renews or changes.
-- **To show usage**, the allowance is `used.total` + `remaining.total`. Show `overage.total` separately.
+- **To show usage**, the allowance is `used.total` + `remaining.total`. Show `overage.total` separately. To show balances to customers in React, use the `usage-based-billing-ui` skill instead of building it yourself.
 
 ## Step 7: Handle `usage_balance.depleted`
 
@@ -576,6 +577,7 @@ Not available during early access (beta), so don't build for them: trials, one-t
 - [Meters](https://developer.paddle.com/api-reference/meters), [Usage balance units](https://developer.paddle.com/api-reference/usage-balance-units), [Usage balances](https://developer.paddle.com/api-reference/usage-balances), and [Usage events](https://developer.paddle.com/api-reference/usage-events) — API reference.
 - [`usage_balance.depleted`](https://developer.paddle.com/webhooks/usage-balances/usage-balance-depleted) — webhook reference.
 - [Paddle Node SDK](https://github.com/PaddleHQ/paddle-node-sdk) — `usageEvents`, `usageBalances`, `meters`, and `usageBalanceUnits` resources, from v3.11.0.
+- `usage-based-billing-ui` skill — balances, usage notifications, and the billing embed in the browser.
 - [API key permissions](https://developer.paddle.com/api-reference/about/permissions.md)
 - [Rate limiting](https://developer.paddle.com/api-reference/about/rate-limiting.md)
 - [Signature verification](https://developer.paddle.com/webhooks/about/signature-verification.md)
