@@ -17,7 +17,7 @@ Pair with:
 - `webhooks` — receive and verify `usage_balance.depleted`, and queue work instead of doing it in the handler.
 - `subscription-update` — plan changes. This skill overrides its proration defaults (see "Renewals and plan changes").
 - `sandbox-testing` — test cards and checkout in a sandbox account.
-- `usage-based-billing-ui` — show customers their balances with `@paddle/usage-billing-react` and paddle-ui components, and open Paddle's billing embed from a "Manage billing" button.
+- `usage-based-billing-ui` — show customers their balances and usage notifications with `@paddle/usage-billing-react` and paddle-ui components.
 
 ## Early access (beta) status and tooling
 
@@ -577,7 +577,7 @@ Not available during early access (beta), so don't build for them: trials, one-t
 - [Meters](https://developer.paddle.com/api-reference/meters), [Usage balance units](https://developer.paddle.com/api-reference/usage-balance-units), [Usage balances](https://developer.paddle.com/api-reference/usage-balances), and [Usage events](https://developer.paddle.com/api-reference/usage-events) — API reference.
 - [`usage_balance.depleted`](https://developer.paddle.com/webhooks/usage-balances/usage-balance-depleted) — webhook reference.
 - [Paddle Node SDK](https://github.com/PaddleHQ/paddle-node-sdk) — `usageEvents`, `usageBalances`, `meters`, and `usageBalanceUnits` resources, from v3.11.0.
-- `usage-based-billing-ui` skill — balances, usage notifications, and the billing embed in the browser.
+- `usage-based-billing-ui` skill — balances and usage notifications in the browser.
 - [API key permissions](https://developer.paddle.com/api-reference/about/permissions.md)
 - [Rate limiting](https://developer.paddle.com/api-reference/about/rate-limiting.md)
 - [Signature verification](https://developer.paddle.com/webhooks/about/signature-verification.md)
