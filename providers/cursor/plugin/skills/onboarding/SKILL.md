@@ -133,6 +133,7 @@ Optional reads, not on the checklist and never go-live blockers (all need only `
 - `GET /settings/statement-descriptor` (`client.settings.statementDescriptor.get`) — what customers see on their bank or card statement. A `statement_descriptor_not_found` error means none is set yet, not a failure.
 - `GET /settings/checkout-features` (`client.settings.checkoutFeatures.get`) — discount codes, marketing consent, saved payment methods.
 - `GET /settings/checkout-recovery` (`client.settings.checkoutRecovery.get`) — whether Paddle emails customers who abandon a checkout (`enabled`), and the discount that email offers (`discount`, or `null` for none). Report whether it's on; if it's off, mention it as an option rather than a gap. If the user wants it on, it's `PATCH /settings/checkout-recovery` with `{ enabled: true }` (`checkout_settings.write`) — ask first, like any other write.
+- `GET /checkout-styles` (`client.checkoutStyles.get`) — how inline and hosted checkouts look: `shared` settings for both modes, and colors for each mode under `modes.light` and `modes.dark`. The default styles are fine for going live, so report this only if the user asks about branding or dark mode.
 
 Report the first two only if they're relevant — for example, the user has discounts but `discounts_enabled` is `false`.
 

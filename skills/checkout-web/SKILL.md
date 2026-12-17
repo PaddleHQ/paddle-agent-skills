@@ -178,7 +178,7 @@ export function CheckoutContents({ userEmail }: Props) {
         settings: {
           variant: "one-page",
           displayMode: "inline",
-          theme: "dark",
+          theme: "light", // or "dark": match your app's current theme
           allowLogout: !userEmail,
           frameTarget: "paddle-checkout-frame",
           frameInitialHeight: 450,
@@ -222,6 +222,21 @@ Three things to notice:
 1. **`frameTarget`** is a CSS class name (no leading dot). Whatever you set here, you must also render an element with that exact class. Paddle injects the iframe into it.
 2. **`eventCallback`** fires for every event — use the `event.name` to discriminate (`checkout.loaded`, `checkout.items.updated`, `checkout.completed`, `checkout.payment.failed`, `checkout.payment.dismissed`, etc.). The example keeps the latest event data so a sibling component can show price totals. Taking it from every data event, `checkout.loaded` included, means the totals are right before the first update. Error and warning events have a different shape — see "Reading checkout state" below.
 3. **`successUrl`** is where Paddle redirects after checkout completes. It must be an absolute `http(s)://` URL, so build it from `window.location.origin`. `Checkout.open()` throws on a relative URL, and a relative URL passed to `initializePaddle` is dropped: checkout emits `checkout.warning` and doesn't redirect. Make this a route that handles post-purchase UX (e.g. shows an order confirmation) — but **do not** rely on it for provisioning; the webhook is the source of truth.
+
+## Light and dark mode
+
+Inline checkout uses the styles set for the account, with separate colors for light and dark mode. Pass `theme` to choose which mode a checkout opens in. It defaults to `light`, so pass it in `Paddle.Checkout.open({ settings })` each time you open a checkout, set from your app's current theme:
+
+```tsx
+paddle.Checkout.open({
+  settings: { theme: "dark" }, // or "light": match your app's current theme
+  items: [{ priceId: "pri_01h...", quantity: 1 }],
+});
+```
+
+If a Paddle MCP server is available, read the account's styles with `client.checkoutStyles.get()` (`GET /checkout-styles`). `shared` holds settings for both modes, like font, sizes and borders, and `modes.light` and `modes.dark` hold the colors for each mode. After asking the user, change them with `client.checkoutStyles.update({ modes: { dark: { ... } } })` (`PATCH /checkout-styles`, needs the `checkout_settings.write` permission), sending only the fields to change. With the Paddle CLI, run `paddle checkout-styles get` and `paddle checkout-styles update --json '{"modes": {"dark": { … }}}'`. If neither is available, or the update returns `forbidden`, ask the user to set them under **Paddle > Checkout > Checkout settings**, on the **Styling** tab.
+
+Hosted checkouts use the same styles. Overlay checkout doesn't use these styles, only the account's brand color, but `theme` still switches it between light and dark.
 
 ## Customer pre-fill
 
@@ -302,6 +317,7 @@ When checkout completes, two things happen in parallel:
 - **Using the redirect or `checkout.completed` for provisioning** — `checkout.completed` can fire while the payment is still processing, and users close tabs, lose connections, or block redirects. Webhooks are the source of truth.
 - **Relative `successUrl`** — `Checkout.open()` throws, and one set through `initializePaddle` is dropped with only a `checkout.warning` to show for it. Use `` `${window.location.origin}/checkout/success` ``.
 - **Throttling `updateItems`** — without throttling, rapid quantity changes flicker and may rate-limit. 1 second is a sensible default.
+- **Styling inline checkout with your own CSS** — checkout fields render in an iframe, so your CSS can't reach them, and `frameStyle` only styles the iframe itself. Change the account's checkout styles instead (see "Light and dark mode" above).
 - **Calling `initializePaddle` twice** — the second call doesn't initialize again; it calls `Paddle.Update()` with the new options, so they replace the ones you set first. Guard with `paddle?.Initialized` (as in the example) or use a singleton pattern, and pass per-checkout settings to `Paddle.Checkout.open({ settings })`.
 
 ## Verify the integration
@@ -320,6 +336,8 @@ When checkout completes, two things happen in parallel:
 - [Paddle.js overview](https://developer.paddle.com/paddle-js.md)
 - [Build an overlay checkout](https://developer.paddle.com/build/checkout/build-overlay-checkout.md)
 - [Build a branded inline checkout](https://developer.paddle.com/build/checkout/build-branded-inline-checkout.md)
+- [Brand inline checkout](https://developer.paddle.com/build/checkout/brand-customize-inline-checkout.md)
+- [Checkout styles](https://developer.paddle.com/api-reference/checkout-styles.md)
 - [Checkout events reference](https://developer.paddle.com/paddle-js/events.md)
 - [`Paddle.Checkout.open` reference](https://developer.paddle.com/paddle-js/methods/paddle-checkout-open.md)
 - [Default payment link & domain approval](https://developer.paddle.com/build/transactions/default-payment-link.md)
