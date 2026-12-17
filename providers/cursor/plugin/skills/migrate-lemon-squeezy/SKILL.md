@@ -24,7 +24,7 @@ Pair with:
 ## Read this first
 
 - **Deadline.** Lemon Squeezy stops processing transactions, including renewals, on March 31, 2027. Step 2 reads the Lemon Squeezy API, so run it, and export anything else the user needs, before then. Step 1 works on the codebase alone, and Step 6 works from Step 2's output.
-- **What this skill can't do.** It never moves saved payment details. Paddle-assisted migration is for eligible stores: the user requests it, and a migration specialist confirms eligibility and arranges the transfer of card details, as the guide describes. Subscriptions not paid by card, such as PayPal or Cash App Pay, can't be transferred, and neither can rows the specialist turns down: those customers complete a new Paddle checkout, then the user cancels their Lemon Squeezy subscription.
+- **What this skill can't do.** It never moves saved payment details. Paddle-assisted migration is for eligible stores: the user requests it, and a migration specialist confirms eligibility and arranges the transfer of card details, as the guide describes. Subscriptions paid through PayPal or Link can't have their payment details transferred, and neither can rows the specialist turns down: those customers complete a new Paddle checkout, then the user cancels their Lemon Squeezy subscription.
 - **Read-only against Lemon Squeezy.** Every call to the Lemon Squeezy API in this skill is a `GET`. Don't cancel, update, or delete anything there; cancellation after cutover is the user's decision, made per the guide.
 - **Never print the Lemon Squeezy API key.** Read it from `LEMON_SQUEEZY_API_KEY`, never log it, never write it to a file, and never ask the user to paste it into the chat.
 - **Not run against a live store.** The scripts match the Lemon Squeezy [API reference](https://docs.lemonsqueezy.com/api) as of November 2026, but they haven't been run against a real store. If a request fails, or a field is missing or `null` where a script expects a value, read that object's page in the API reference, fix the type and the script to match, and tell the user what differed. Don't guess at field names, and don't drop rows silently: anything a script can't place goes in `needs-fixing.txt`.
@@ -81,7 +81,7 @@ Report what you found as a replace-list, one row per touchpoint, with the Paddle
 | `X-Signature` HMAC-SHA256 hex check of the raw body                                                                                                                                      | `paddle.webhooks.unmarshal(rawBody, secret, signatureHeader)`, which verifies the `Paddle-Signature` header (`ts` and `h1`) and parses the event.                                                                                                                                                                           | `webhooks`                                                   |
 | The webhook event names (`order_created`, `subscription_payment_success`, …)                                                                                                             | The Paddle events in the mapping table in Step 4.                                                                                                                                                                                                                                                                           | `webhooks`, `subscription-sync`                              |
 | Subscription statuses `on_trial`, `active`, `paused`, `past_due`, `unpaid`, `cancelled`, `expired`                                                                                       | `trialing`, `active`, `paused`, `past_due`, `canceled`. A cancellation at the end of the period is `scheduled_change.action: "cancel"` on an `active` subscription until it takes effect. After dunning, Paddle pauses or cancels the subscription based on your settings, so `unpaid` is `paused` or `canceled` in Paddle. | `subscription-sync`                                          |
-| `urls.customer_portal`, `urls.update_payment_method` (signed, 24 hours)                                                                                                                  | A customer portal session from `paddle.customerPortalSessions.create(customerId, [subscriptionId])`: `urls.general.overview` and `urls.subscriptions[].updateSubscriptionPaymentMethod`. Mint per click; don't store the links.                                                                                             | `customer-portal`                                            |
+| `urls.customer_portal`, `urls.update_payment_method` (signed, 6 hours)                                                                                                                   | A customer portal session from `paddle.customerPortalSessions.create(customerId, [subscriptionId])`: `urls.general.overview` and `urls.subscriptions[].updateSubscriptionPaymentMethod`. Mint per click; don't store the links.                                                                                             | `customer-portal`                                            |
 | License API: `POST /v1/licenses/activate`, `validate`, `deactivate`                                                                                                                      | No Paddle feature. Your own keys and endpoints (Step 5).                                                                                                                                                                                                                                                                    | this skill                                                   |
 | Usage records (`POST /v1/usage-records`, `increment` or `set`)                                                                                                                           | Usage-based billing with meters and usage events; see the usage row in Step 2.                                                                                                                                                                                                                                              | `usage-based-billing`                                        |
 | Affiliate tracking (`LemonSqueezy.Affiliate.*`, `affiliate_activated`)                                                                                                                   | None. A third-party affiliate tool.                                                                                                                                                                                                                                                                                         | None                                                         |
@@ -416,7 +416,9 @@ Only for the Paddle-assisted path, once the specialist has confirmed the store i
 
 **Dates.** Every next billing date must be in the future on import day, so rerun Step 2 and this script just before import. For `past_due` rows, where `renews_at` is the next retry attempt, and for paused rows with no resume date, ask the specialist which date to supply and put it in `migration/billing-dates.json` as `{ "<subscription id>": "<ISO date>" }`.
 
-The script reads those two files and `migration/user-ids.json` (`{ "<email>": "<your user ID>" }`), so fix the inputs rather than the output and the import-day rerun stays complete:
+**Link.** Subscriptions paid through PayPal carry a `payment_processor` of `paypal`, so the script finds them. Nothing in the API marks subscriptions paid through Link, so ask the user how they identify those rows and list the subscription IDs in `migration/link-subscriptions.json` as `["<subscription id>"]`; the script sends them to the customer-led list with the PayPal rows.
+
+The script reads those three files and `migration/user-ids.json` (`{ "<email>": "<your user ID>" }`), so fix the inputs rather than the output and the import-day rerun stays complete:
 
 ```ts
 // scripts/lemon-squeezy-subscriber-file.ts
@@ -458,6 +460,7 @@ const idMap = JSON.parse(
 const postalCodes = readJson<Record<string, string>>("migration/postal-codes.json", {});
 const billingDates = readJson<Record<string, string>>("migration/billing-dates.json", {});
 const userIds = readJson<Record<string, string>>("migration/user-ids.json", {});
+const linkSubscriptions = new Set(readJson<string[]>("migration/link-subscriptions.json", []));
 const STORE_ID = process.env.LEMON_SQUEEZY_STORE_ID;
 
 const POSTAL_CODE_REQUIRED = new Set(["US", "CA", "IN", "AU", "FR", "DE", "IT", "NL", "ES", "GB"]);
@@ -475,6 +478,15 @@ for (const { attributes: r } of inventory["discount-redemptions"]) {
 }
 const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
+// The API marks PayPal in payment_processor and leaves card_brand empty for non-card payments,
+// but nothing marks Link, so those IDs come from the user.
+function whyNotCard(id: string, s: LsSubscription): string | null {
+  if (s.payment_processor !== "stripe") return `paid through ${s.payment_processor}`;
+  if (linkSubscriptions.has(id)) return "paid through Link";
+  if (!s.card_brand) return "no card on the subscription";
+  return null;
+}
+
 const rows: Record<string, unknown>[] = [];
 const customerLed: string[] = [];
 const fixes: string[] = [];
@@ -482,10 +494,9 @@ const fixes: string[] = [];
 for (const { id, attributes: s } of inventory.subscriptions) {
   if (STORE_ID && String(s.store_id) !== STORE_ID) continue;
   if (!IMPORTABLE.has(s.status)) continue;
-  // Lemon Squeezy processes cards through Stripe; PayPal subscriptions carry "paypal", and
-  // card_brand is empty for any non-card payment.
-  if (s.payment_processor !== "stripe" || !s.card_brand) {
-    customerLed.push(`${id} (${s.user_email}): not paid by card`);
+  const notCard = whyNotCard(id, s);
+  if (notCard) {
+    customerLed.push(`${id} (${s.user_email}): ${notCard}`);
     continue;
   }
   const country = customers.get(String(s.customer_id))?.country;
@@ -570,7 +581,7 @@ Follow the guide's order, and don't skip ahead:
 - **Mapping by variant when subscribers are on legacy prices.** The subscription item references a Price ID, and a variant can have more than one over its life. Map by Price ID and create a Paddle price for each legacy amount, or those rows fail on import.
 - **Reading deprecated pricing fields on variants.** `price`, `is_subscription`, `interval`, and the trial fields on a variant are kept for compatibility; the Price object is current.
 - **Dropping customers in the `cancelled` grace period.** A Lemon Squeezy subscription with `cancelled: true` keeps running until `ends_at`. It isn't imported, so the app keeps honoring the stored `ends_at` after the Lemon Squeezy handlers go, and the customer re-subscribes through Paddle if they want to continue.
-- **Sorting subscribers by `payment_processor` alone.** `card_brand` is empty for subscriptions not paid by card, and that's the field the guide uses to tell the two groups apart. The specialist's transfer result is final either way.
+- **Sorting subscribers by `payment_processor` alone.** It finds the PayPal rows, but nothing in the API marks subscriptions paid through Link, so those IDs come from the user (Step 6). The specialist's transfer result is final either way.
 - **Provisioning from `checkout.completed`.** It's the replacement for `Checkout.Success` as a UX signal only. Grant access from `transaction.completed`, as `checkout-web` says.
 - **Re-granting on retries.** Lemon Squeezy retried a webhook three times; Paddle retries for far longer. The idempotency and ordering guards in `webhooks` are mandatory here.
 - **Canceling in Lemon Squeezy too early.** Nothing in this skill cancels there. Cancel only after the Paddle subscription is confirmed active, per the guide.
