@@ -248,7 +248,7 @@ export function UsageBalances() {
 
 ## Step 6: Show a usage notification
 
-`PaddleWallet` works out the most urgent notification across all balances, at 80%, 95%, and 100% used, and remembers dismissals. Render it once, inside `PaddleWallet`. Step 3 already does:
+`PaddleWallet` works out the most urgent notification across all balances, at 80%, 95%, and 100% used, and remembers dismissals for the rest of the session. Render it once, inside `PaddleWallet`. Step 3 already does:
 
 ```tsx
 // components/paddle/usage-toast.tsx
@@ -273,7 +273,7 @@ export function UsageToast() {
 - **An upgrade button.** Pass `onUpgrade` to send customers to your own upgrade flow.
 - **Different thresholds:** `<PaddleWallet notificationThresholds={[90, 100]}>`.
 - **From a webhook:** if you store `usage_balance.depleted` (see `usage-based-billing`), pass it as `<PaddleWallet notification={...}>` to override the thresholds. `null` turns notifications off.
-- **A dismissal holds until the next threshold.** Each notification's `id` is per balance and threshold, so a customer who dismisses the 80% warning still sees the 95% one.
+- **A dismissal holds until the next threshold or a page reload.** Each notification's `id` is per balance and threshold, so a customer who dismisses the 80% warning still sees the 95% one. `PaddleWallet` keeps dismissals in React state, so reloading the page shows the current warning again.
 
 ## Step 7: Refresh after recording usage
 
