@@ -52,7 +52,8 @@ You need:
 
 - The `usage-based-billing` skill done, so customers have usage balances after checkout.
 - `@paddle/paddle-node-sdk` 3.11.0 or later, and the `getPaddleInstance()` helper from that skill.
-- An API key with `usage_balance.read` and `usage_balance_unit.read`, on top of what `usage-based-billing` needs.
+- An API key with `usage_balance.read` and `usage_balance_unit.read`. The key from `usage-based-billing` already has both, since `usage_balance_unit.write` includes `read`.
+- Next.js 15 or later (App Router). The wallet route uses `connection()` from `next/server`.
 - React 18 or later. The paddle-ui components need Tailwind CSS v4 and a shadcn `components.json`. Step 4 covers apps that don't have them.
 
 ```bash
