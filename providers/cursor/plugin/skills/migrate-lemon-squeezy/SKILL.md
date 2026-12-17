@@ -148,7 +148,7 @@ main().catch((e) => {
 });
 ```
 
-Before going further, open the saved file and compare one subscription, one order, and one price against the field names in this step and Step 6; the API reference settles any difference. Orders are included because a subscription's currency comes from its order, and discount redemptions because they're how you find which subscriptions carry a discount. With more than one store, propose the catalog for the agreed store only: products, discounts, and license keys carry a `store_id`; variants and prices don't, so follow them through `product_id` and `variant_id`.
+Before going further, open the saved file and compare one subscription, one order, and one price against the field names in this step and Step 6; the API reference settles any difference. Orders and discount redemptions are included because a redemption references its order, and that's how you find which subscriptions carry a discount. With more than one store, propose the catalog for the agreed store only: products, discounts, and license keys carry a `store_id`; variants and prices don't, so follow them through `product_id` and `variant_id`.
 
 Then propose the Paddle catalog, variant by variant, and confirm it with the user before Step 3. Read pricing from the Price objects, not the deprecated price fields on variants:
 
@@ -352,7 +352,7 @@ async function onAdjustment(event: AdjustmentCreatedEvent | AdjustmentUpdatedEve
 
 The `subscription_cancelled` row is `event.data.scheduledChange?.action === "cancel"` on a `subscription.updated`: access continues until `scheduledChange.effectiveAt`, and `subscription-sync` already stores it. Keep every handler idempotent and ordered by `occurredAt`, as `webhooks` describes; Lemon Squeezy retried a webhook only three times, so code that assumed one delivery needs the guard now.
 
-After an assisted import, Paddle also returns a file mapping Lemon Squeezy subscription IDs to Paddle IDs. Use it to check the columns above, and to fill them for any row whose custom data didn't carry the IDs. Keep the old IDs for support and reconciliation; don't drop them after cutover.
+Keep the Lemon Squeezy IDs for support and reconciliation; don't drop them after cutover.
 
 ## Step 5: Rebuild license keys and file delivery
 
@@ -392,29 +392,21 @@ CREATE TABLE license_activations (
 );
 ```
 
-For customers who already hold a Lemon Squeezy key, decide with the user how they keep access: issue new keys after the import and tell customers, or import the existing key strings from the Step 2 inventory (`license-keys` returns the full `key`, `activation_limit`, `expires_at`, and `status`; `license-key-instances` the activations) against the Paddle customer and subscription IDs from the file Paddle returns after import. Either way, the app must stop calling the Lemon Squeezy License API before cutover.
+For customers who already hold a Lemon Squeezy key, decide with the user how they keep access: issue new keys after the import and tell customers, or import the existing key strings from the Step 2 inventory (`license-keys` returns the full `key`, `activation_limit`, `expires_at`, and `status`; `license-key-instances` the activations) against the Paddle customer and subscription IDs that `subscription.imported` delivers (Step 4). Either way, the app must stop calling the Lemon Squeezy License API before cutover.
 
 ## Step 6: Prepare the subscriber file
 
-Only for the Paddle-assisted path, once the specialist has confirmed the store is eligible. The specialist sends the template; this step builds the data for it from the Step 2 inventory and the Step 3 ID map, one row per subscription that Paddle can import. The script's keys are placeholders: map them onto the template you're given.
+Only for the Paddle-assisted path, once the specialist has confirmed the store is eligible. The specialist sends the template. Fill the template's columns from the API, the orders export, and the ID map: the script below builds the rows it can from the Step 2 inventory and the Step 3 production ID map, one per subscription that Paddle can import. Leave any column you can't fill for the specialist.
 
-| Field                        | From Lemon Squeezy                                                                                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Customer email and name      | `user_email`, `user_name` on the subscription                                                                                                                                                          |
-| Country                      | `country` on the customer                                                                                                                                                                              |
-| Postal code                  | Not in the API. See "Postal codes" below.                                                                                                                                                              |
-| Status                       | `status`: `on_trial`, `active`, `paused`, `past_due` import; `cancelled`, `expired`, and `unpaid` don't                                                                                                |
-| Currency                     | `currency` on the subscription's order (`order_id`)                                                                                                                                                    |
-| Next billing date            | `renews_at`; `trial_ends_at` while `on_trial`; `pause.resumes_at` while `paused`. See "Dates" below.                                                                                                   |
-| Paddle price ID and quantity | `first_subscription_item.price_id` through the ID map, and `first_subscription_item.quantity`. The variant mapping only when the item is `null`, which it is during a free trial.                      |
-| External IDs                 | The Lemon Squeezy subscription `id`, and `customer_id`                                                                                                                                                 |
-| Discount (optional)          | A discount redemption on the subscription's order whose discount has a `duration` of `repeating` or `forever`, through the ID map                                                                      |
-| Custom data (optional)       | Your user ID plus the Lemon Squeezy subscription, customer, and variant IDs, under the keys agreed above, so `subscription.imported` carries them back and the handler in Step 4 fills the new columns |
-| Payment details reference    | Leave it to the specialist. Nothing in this skill fills it.                                                                                                                                            |
+**Status.** Subscriptions with a `status` of `on_trial`, `active`, `paused`, or `past_due` import; `cancelled`, `expired`, and `unpaid` don't.
+
+**Prices and discounts.** The live price ID comes from `first_subscription_item.price_id` through the production ID map, or from the variant mapping only when the item is `null`, which it is during a free trial. A discount redemption on the subscription's order whose discount has a `duration` of `repeating` or `forever` goes through the ID map too.
+
+**Custom data.** Your user ID plus the Lemon Squeezy subscription, customer, and variant IDs, under the keys agreed above, so `subscription.imported` carries them back and the handler in Step 4 fills the new columns.
 
 **Postal codes.** Required in some countries because tax depends on them; the template lists which, so make `POSTAL_CODE_REQUIRED` in the script match it. The customer object has city, region, and country only, but the orders export from the Lemon Squeezy dashboard has a `postal_code` column. Build `migration/postal-codes.json` from it as `{ "<order_id>": "<postal_code>" }`, and ask customers for anything missing.
 
-**Dates.** Every next billing date must be in the future on import day, so rerun Step 2 and this script just before import. For `past_due` rows, where `renews_at` is the next retry attempt, and for paused rows with no resume date, ask the specialist which date to supply and put it in `migration/billing-dates.json` as `{ "<subscription id>": "<ISO date>" }`.
+**Dates.** Every next billing date must be in the future on import day, so rerun Step 2 and this script just before import. Rows whose date isn't in the future go to `needs-fixing.txt`.
 
 **Link.** Nothing in the API marks subscriptions paid through Link, so ask the user how they identify those rows and list the subscription IDs in `migration/link-subscriptions.json` as `["<subscription id>"]`. If the user has no way to tell, skip the file: the specialist's transfer result catches them. The script sends the listed rows to the customer-led list with the PayPal rows, which it finds from `payment_processor`, and any Stripe row with no `card_brand`, which the API leaves empty for non-card payments.
 
@@ -431,7 +423,6 @@ type LsSubscription = {
   customer_id: number;
   order_id: number;
   variant_id: number;
-  user_name: string;
   user_email: string;
   status: string;
   payment_processor: string;
@@ -439,12 +430,11 @@ type LsSubscription = {
   trial_ends_at: string | null;
   renews_at: string | null;
   pause: { mode: string; resumes_at: string | null } | null;
-  first_subscription_item: { price_id: number; quantity: number } | null;
+  first_subscription_item: { price_id: number } | null;
 };
 type Inventory = {
   subscriptions: Entity<LsSubscription>[];
   customers: Entity<{ country: string | null }>[];
-  orders: Entity<{ currency: string }>[];
   discounts: Entity<{ duration: string }>[];
   "discount-redemptions": Entity<{ discount_id: number; order_id: number }>[];
 };
@@ -458,7 +448,6 @@ const idMap = JSON.parse(
   readFileSync("src/config/lemon-squeezy-id-map.production.json", "utf8"),
 ) as IdMap;
 const postalCodes = readJson<Record<string, string>>("migration/postal-codes.json", {});
-const billingDates = readJson<Record<string, string>>("migration/billing-dates.json", {});
 const userIds = readJson<Record<string, string>>("migration/user-ids.json", {});
 const linkSubscriptions = new Set(
   readJson<(string | number)[]>("migration/link-subscriptions.json", []).map(String),
@@ -470,7 +459,6 @@ const IMPORTABLE = new Set(["on_trial", "active", "paused", "past_due"]);
 const PROCESSORS = new Set(["stripe", "paypal"]);
 const byId = <A>(list: Entity<A>[]) => new Map(list.map((e) => [e.id, e.attributes]));
 const customers = byId(inventory.customers);
-const orders = byId(inventory.orders);
 const discounts = byId(inventory.discounts);
 const recurringDiscountByOrder = new Map<string, string>();
 for (const { attributes: r } of inventory["discount-redemptions"]) {
@@ -507,7 +495,6 @@ for (const { id, attributes: s } of inventory.subscriptions) {
     continue;
   }
   const country = customers.get(String(s.customer_id))?.country;
-  const currency = orders.get(String(s.order_id))?.currency;
   const postalCode = postalCodes[String(s.order_id)];
   const lsPriceId = s.first_subscription_item?.price_id;
   const priceId = lsPriceId
@@ -515,22 +502,19 @@ for (const { id, attributes: s } of inventory.subscriptions) {
     : idMap.variants[String(s.variant_id)]?.price_id;
   const lsDiscountId = recurringDiscountByOrder.get(String(s.order_id));
   const nextBillingDate =
-    billingDates[id] ??
-    (s.status === "on_trial"
+    s.status === "on_trial"
       ? s.trial_ends_at
       : s.status === "paused"
         ? s.pause?.resumes_at
-        : s.renews_at);
+        : s.renews_at;
   const problems = [
     !country && "no country",
     country && POSTAL_CODE_REQUIRED.has(country) && !postalCode && "postal code required",
-    !currency && "no currency: order missing from the inventory",
     !priceId &&
       (lsPriceId
         ? `no Paddle price for Lemon Squeezy price ${lsPriceId} (legacy pricing?)`
         : `no Paddle price for variant ${s.variant_id}`),
     lsDiscountId && !idMap.discounts[lsDiscountId] && `no Paddle discount for ${lsDiscountId}`,
-    s.status === "past_due" && !billingDates[id] && "past_due: date from the specialist needed",
     // new Date(null) is Invalid Date, so a missing date fails this check as well as a past one.
     !(new Date(nextBillingDate ?? "") > new Date()) &&
       `next billing date ${nextBillingDate ?? "(none)"} isn't in the future`,
@@ -541,17 +525,11 @@ for (const { id, attributes: s } of inventory.subscriptions) {
   }
   rows.push({
     email: s.user_email,
-    name: s.user_name,
-    country,
-    postal_code: postalCode ?? "",
     status: s.status,
-    currency,
     next_billing_date: nextBillingDate,
+    postal_code: postalCode ?? "",
     paddle_price_id: priceId,
-    quantity: s.first_subscription_item?.quantity ?? 1,
     paddle_discount_id: lsDiscountId ? idMap.discounts[lsDiscountId] : "",
-    lemon_squeezy_subscription_id: id,
-    lemon_squeezy_customer_id: String(s.customer_id),
     custom_data: JSON.stringify({
       userId: userIds[s.user_email],
       lemonSqueezySubscriptionId: id,
@@ -604,7 +582,7 @@ Follow the guide's order, and don't skip ahead:
 1. Run the whole Paddle integration in sandbox with `sandbox-testing`: a purchase for each mapped price, a trial, a plan change, a cancellation, a failed payment, a refund, and the portal links.
 2. Run a `subscription.imported` simulation against the endpoint (see `sandbox-testing`), with a custom payload whose `custom_data` carries the agreed keys, and confirm the row lands with the Lemon Squeezy ID columns filled.
 3. Open the customer-led checkout for a mapped variant with the Lemon Squeezy IDs in `customData`, complete it with a test card, and confirm the new row carries both sets of IDs.
-4. After the import, reconcile: for each row in the subscriber file, confirm a Paddle subscription exists with the expected price, quantity, and next billing date (`paddle.subscriptions.list({ status: ["active", "trialing", "paused", "past_due"] })`), and that the app's row has both IDs.
+4. After the import, reconcile: for each row in the subscriber file, confirm a Paddle subscription exists with the expected price and next billing date (`paddle.subscriptions.list({ status: ["active", "trialing", "paused", "past_due"] })`), and that the app's row has both IDs.
 
 ## Related docs
 
