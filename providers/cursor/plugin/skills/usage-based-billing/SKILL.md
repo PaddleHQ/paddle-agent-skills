@@ -60,21 +60,10 @@ Confirm these before writing code. Do not guess:
 
 ## What your app stores
 
-- **Config**: usage balance unit IDs, meter actions, and the price IDs for plans with allowances.
+- **Config** in `utils/paddle/usage-config.ts`: for each metered feature, its usage balance unit ID (from Step 3), meter `action`, and `rate`, plus the price IDs for plans with allowances.
 - **Paddle customer ID for each user**, from `subscription-sync`.
 - **A usage event outbox**, so usage is never lost or double-counted (Step 5).
 - **A cached balance** for each customer and unit, in a table keyed on both or a store like Redis, so you don't call Paddle on every request (Step 6).
-
-```ts
-// utils/paddle/usage-config.ts
-export const USAGE = {
-  apiCalls: {
-    usageBalanceUnitId: "ubu_...", // from Step 3
-    action: "api_call",
-    rate: 1, // matches the meter's rate
-  },
-} as const;
-```
 
 ```sql
 CREATE TABLE usage_events (
@@ -109,45 +98,17 @@ Run the one-off scripts in this skill with `node --env-file=.env.local --import 
 
 ## Step 1: Set up the SDK and an API helper
 
-Use the `getPaddleInstance()` helper from the `webhooks` skill for SDK calls. It reads `PADDLE_API_KEY` and `NEXT_PUBLIC_PADDLE_ENV`, so sandbox keys go to the sandbox API:
-
-```ts
-// utils/paddle/get-paddle-instance.ts
-import { Environment, LogLevel, Paddle, type PaddleOptions } from "@paddle/paddle-node-sdk";
-
-export function getPaddleInstance() {
-  const options: PaddleOptions = {
-    environment: (process.env.NEXT_PUBLIC_PADDLE_ENV as Environment) ?? Environment.sandbox,
-    logLevel: LogLevel.error,
-  };
-  if (!process.env.PADDLE_API_KEY) {
-    throw new Error("PADDLE_API_KEY is not set");
-  }
-  return new Paddle(process.env.PADDLE_API_KEY, options);
-}
-```
+For SDK calls, use the `getPaddleInstance()` helper from the `webhooks` skill, in `utils/paddle/get-paddle-instance.ts`. It reads `PADDLE_API_KEY` and `NEXT_PUBLIC_PADDLE_ENV`, so sandbox keys go to the sandbox API.
 
 The SDK can't create usage balance units, meters, or prices with allowances, read allowances back, or list grants. For those calls only, add a small `fetch` helper. Sandbox and live use different base URLs, and a sandbox key only works against the sandbox API.
 
 ```ts
-// utils/paddle/api.ts: server-side only. Never import this from a client component.
-// Only for calls the SDK doesn't support yet: setup, price allowances, and grants.
+// utils/paddle/api.ts: server-side only, for calls the SDK doesn't support yet.
 
 const BASE_URL =
   process.env.NEXT_PUBLIC_PADDLE_ENV === "production"
     ? "https://api.paddle.com"
     : "https://sandbox-api.paddle.com";
-
-export class PaddleApiError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-    message: string,
-    public requestId?: string,
-  ) {
-    super(message);
-  }
-}
 
 export async function paddleApi<T>(
   path: string,
@@ -165,12 +126,8 @@ export async function paddleApi<T>(
 
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new PaddleApiError(
-      response.status,
-      json?.error?.code ?? "unknown",
-      json?.error?.detail ?? response.statusText,
-      json?.meta?.request_id,
-    );
+    const { code = "unknown", detail = response.statusText } = json?.error ?? {};
+    throw new Error(`${response.status} ${code}: ${detail} (request ${json?.meta?.request_id})`);
   }
   return json as T;
 }
@@ -195,9 +152,7 @@ async function main() {
     if (!(error instanceof ApiError)) throw error;
 
     if (error.code === "forbidden") {
-      console.log(
-        "Add the usage-based billing permissions in Paddle > My account > Settings > Authentication.",
-      );
+      console.log("The API key is missing usage-based billing permissions.");
     } else if (AUTH_ERROR.test(error.code)) {
       console.log("Invalid API key, or it doesn't match NEXT_PUBLIC_PADDLE_ENV.");
     } else {
@@ -212,7 +167,7 @@ main().catch((error) => {
 });
 ```
 
-If the permissions aren't listed for the key, the account isn't in early access: tell the user to apply using the tutorial, and stop there. If `paddle.meters` is `undefined`, the SDK is older than 3.11.0, so upgrade it.
+Add missing permissions to the key in Paddle > My account > Settings > Authentication. If they aren't listed, the account isn't in early access: tell the user to apply using the tutorial, and stop there. If `paddle.meters` is `undefined`, the SDK is older than 3.11.0, so upgrade it.
 
 ## Step 3: Create a unit, meter, and price
 
@@ -241,7 +196,6 @@ async function main() {
     },
   });
 
-  // Prices with allowances can't have a trial_period.
   const price = await paddleApi<{ data: { id: string; allowances: unknown[] } }>("/prices", {
     method: "POST",
     body: {
@@ -284,14 +238,11 @@ import { paddleApi } from "@/utils/paddle/api";
 import { getPaddleInstance } from "@/utils/paddle/get-paddle-instance";
 
 // Returns null if there's no usage balance for this unit. Customers have one for each unit.
-export async function getUsageBalance(
-  customerId: string,
-  usageBalanceUnitId: string,
-): Promise<UsageBalance | null> {
-  const usageBalances = await getPaddleInstance()
+export async function getUsageBalance(customerId: string, unitId: string) {
+  const balances = await getPaddleInstance()
     .usageBalances.list(customerId, { perPage: 200 })
     .next();
-  return usageBalances.find((b) => b.usageBalanceUnitId === usageBalanceUnitId) ?? null;
+  return balances.find((b: UsageBalance) => b.usageBalanceUnitId === unitId) ?? null;
 }
 
 export type UsageBalanceGrant = {
@@ -321,7 +272,7 @@ export async function confirmUsageBalance(customerId: string, unitId: string, su
 
 The SDK returns camelCase fields, like `usageBalanceUnitId` and `balance.overage.startedAt`. Amounts are decimal strings, like the API.
 
-The customer might already have a balance for this unit from another subscription, so the job checks for a grant from this subscription, not just the balance. The grant should have `amount.granted` equal to the allowance `amount` multiplied by the item quantity. Use its `expires_at` to show customers when their allowance resets. Added together, `amount.remaining` across a balance's grants equals `remaining.total`, and grants don't include overage. If the grant never appears:
+The customer might already have a balance for this unit from another subscription, so the job checks for a grant from this subscription, not just the balance. The grant should have `amount.granted` equal to the allowance `amount` multiplied by the item quantity. Its `period.ends_at` is when the allowance renews, and its `expires_at` is when what's left expires, including any rollover. Added together, `amount.remaining` across a balance's grants equals `remaining.total`, and grants don't include overage. If the grant never appears:
 
 - **The price has no allowances.** Get it with `GET /prices/{price_id}` and check `allowances` isn't empty.
 - **You're looking up the wrong customer or account.** Balances belong to the subscription's Paddle customer, in the same sandbox or live account.
@@ -337,20 +288,7 @@ Don't call Paddle in the middle of the customer's request. Instead:
 
 Next.js `after()` on its own isn't durable: if the process stops, the usage is lost. Use it to trigger the worker sooner, not instead of the outbox.
 
-Create event keys with the SDK. Use `deterministicEventKey()` when the usage has an ID in your system, like a request or job ID. The same parts always give the same key, so a duplicate insert of the same usage hits the outbox's primary key instead of counting twice. Otherwise, use `generateEventKey()`:
-
-```ts
-const paddle = getPaddleInstance();
-
-// From an ID you already have. The parts must be unique to this usage.
-const eventKey = await paddle.usageEvents.deterministicEventKey("api_call", requestId);
-
-// Or a random, time-sortable key.
-const randomEventKey = paddle.usageEvents.generateEventKey({ prefix: "api_call" });
-
-// INSERT INTO usage_events (event_key, customer_id, action, quantity, occurred_at)
-// VALUES ($1, $2, 'api_call', '1', $3) ON CONFLICT (event_key) DO NOTHING
-```
+Create event keys with the SDK. When the usage has an ID in your system, like a request or job ID, use `await paddle.usageEvents.deterministicEventKey("api_call", requestId)`. The same parts always give the same key, so inserting the row with `ON CONFLICT (event_key) DO NOTHING` stops the same usage counting twice. Otherwise, use `paddle.usageEvents.generateEventKey({ prefix: "api_call" })` for a random, time-sortable key.
 
 ```ts
 // utils/paddle/usage.ts (continued)
@@ -366,8 +304,7 @@ export type SendResult = {
   sent: string[]; // event keys Paddle accepted
   retry: string[]; // leave pending and send again unchanged
   failed: Array<{ eventKey: string; code: string; message?: string }>; // for review
-  // Set when the worker should stop this run: rate limited, or a key or permission problem.
-  stop?: { code: string; retryAfterSeconds: number };
+  stop?: { code: string; retryAfterSeconds: number }; // rate limited, or a key problem
 };
 
 export const MAX_BATCH_SIZE = 100;
@@ -387,8 +324,7 @@ export async function sendUsageEvents(rows: UsageEventRow[]): Promise<SendResult
     if (!QUANTITY.test(row.quantity) || Number(row.quantity) <= 0) {
       result.failed.push({ eventKey: row.eventKey, code: "invalid_quantity" });
     } else if (Date.now() - Date.parse(row.occurredAt) > MAX_AGE_MS) {
-      // One bad event rejects the whole batch, so remove events Paddle can't accept.
-      // If an earlier attempt was accepted, it still counts.
+      // One event Paddle can't accept rejects the whole batch. Earlier accepted attempts count.
       result.failed.push({ eventKey: row.eventKey, code: "occurred_at_too_old" });
     } else {
       batch.push(row);
@@ -402,8 +338,9 @@ export async function sendUsageEvents(rows: UsageEventRow[]): Promise<SendResult
     result.sent = keys;
     return result;
   } catch (error) {
-    // Network errors, timeouts, and non-JSON responses: some events may have been recorded.
-    if (!(error instanceof ApiError)) {
+    // Network errors, timeouts, non-JSON responses, and 5xx: some events may have been
+    // recorded. Resending unchanged is safe.
+    if (!(error instanceof ApiError) || error.type === "api_error") {
       result.retry = keys;
       return result;
     }
@@ -411,12 +348,6 @@ export async function sendUsageEvents(rows: UsageEventRow[]): Promise<SendResult
     if (error.code === "too_many_requests") {
       result.retry = keys;
       result.stop = { code: error.code, retryAfterSeconds: error.retryAfter ?? 60 };
-      return result;
-    }
-
-    // 5xx: some events may have been recorded. Resending unchanged is safe.
-    if (error.type === "api_error") {
-      result.retry = keys;
       return result;
     }
 
@@ -430,10 +361,7 @@ export async function sendUsageEvents(rows: UsageEventRow[]): Promise<SendResult
       }
       if (bad.size === 0) {
         // Not tied to one event, so the batch itself is wrong. Don't resend it as-is.
-        result.failed = [
-          ...result.failed,
-          ...keys.map((eventKey) => ({ eventKey, code: error.code, message: error.detail })),
-        ];
+        result.failed.push(...keys.map((eventKey) => ({ eventKey, code: error.code })));
         return result;
       }
       batch.forEach((row, index) => {
@@ -466,11 +394,9 @@ Read the balance from your cache, and refresh it from Paddle when it's stale:
 
 ```ts
 // utils/paddle/usage.ts (continued)
+type CachedBalance = { remaining: number | null; fetchedAt: number };
 export interface BalanceCache {
-  get(
-    customerId: string,
-    unitId: string,
-  ): Promise<{ remaining: number | null; fetchedAt: number } | null>;
+  get(customerId: string, unitId: string): Promise<CachedBalance | null>;
   set(customerId: string, unitId: string, remaining: number | null): Promise<void>;
   decrement(customerId: string, unitId: string, amount: number): Promise<void>;
 }
@@ -551,8 +477,6 @@ Not available during early access (beta), so don't build for them: trials or man
 
 - **A typo in `action`.** Paddle accepts events for actions that don't match a meter, but they don't draw down any balance, and there's no error. Keep actions in `usage-config.ts`, and check them against `paddle.meters.list()`.
 - **Regenerating `occurred_at` or `event_key` on retry.** Paddle counts the retry as new usage, so the same usage draws down the balance twice. Don't do it to get a too-old event accepted either. Generate the key once, when you write the outbox row, not when you send it.
-- **Treating `create()` resolving as "balance updated."** It means Paddle accepted the batch. The drawdown happens shortly after.
-- **Retrying the whole batch after a `400`.** Paddle rejects it again. Fail the events named in `errors[].field` and resend the rest.
 
 ## Verify the integration
 
