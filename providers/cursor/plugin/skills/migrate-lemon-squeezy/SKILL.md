@@ -425,7 +425,7 @@ Only for the Paddle-assisted path, once the specialist has confirmed the store i
 
 **Discounts.** A `once` discount was used up on the first invoice, so only `repeating` and `forever` redemptions carry over. For `repeating`, `discount_remaining_cycles` is `duration_in_months` in billing cycles minus the paid invoices since the redemption. A price that bills weekly or daily, a duration that doesn't divide evenly into cycles, a discount already used up, or a row with both a redeemed discount and a legacy-pricing discount goes to `needs-fixing.txt`, since the template takes one discount.
 
-**Link.** Stripe keeps credentials saved through Link out of its card exports ([PAN export](https://docs.stripe.com/get-started/data-migrations/pan-export)), and nothing in the Lemon Squeezy API marks those subscriptions, so ask the user how they identify them and list the subscription IDs in `migration/link-subscriptions.json` as `["<subscription id>"]`. If the user has no way to tell, skip the file: the specialist's transfer result catches them. The script sends the listed rows to the customer-led list with the PayPal rows, which it finds from `payment_processor`, and any Stripe row with no `card_brand`, which the API leaves empty for non-card payments.
+**Link.** Stripe keeps credentials saved through Link out of its card exports ([PAN export](https://docs.stripe.com/get-started/data-migrations/pan-export)), and nothing in the Lemon Squeezy API marks those subscriptions, so ask the user how they identify them and list the subscription IDs in `migration/link-subscriptions.json` as `["<subscription id>"]`. If the user has no way to tell, skip the file: the specialist's transfer result catches them. The script sends the listed rows to the customer-led list with the PayPal rows, which it finds from `payment_processor`. Every other Stripe-processed subscription imports, including Google Pay, which has come through in a real export. The API leaves `card_brand` empty for wallet payments, so don't sort rows by it.
 
 The script reads those files and `migration/user-ids.json` (`{ "<email>": "<your user ID>" }`), so fix the inputs rather than the output and the import-day rerun stays complete. The template's column order may differ from the script's, so match it:
 
@@ -444,7 +444,6 @@ type LsSubscription = {
   user_email: string;
   status: string;
   payment_processor: string;
-  card_brand: string | null;
   trial_ends_at: string | null;
   renews_at: string | null;
   first_subscription_item: { price_id: number; quantity: number } | null;
@@ -581,12 +580,10 @@ for (const { id, attributes: s } of inventory.subscriptions) {
     );
     continue;
   }
-  // PayPal is marked in payment_processor and card_brand is empty for non-card payments, but
-  // nothing marks Link, so those IDs come from the user.
+  // PayPal is marked in payment_processor, but nothing marks Link, so those IDs come from the user.
   const notCard =
     (s.payment_processor === "paypal" && "paid through PayPal") ||
-    (linkSubscriptions.has(id) && "paid through Link") ||
-    (!s.card_brand && "no card on the subscription");
+    (linkSubscriptions.has(id) && "paid through Link");
   if (notCard) {
     customerLed.push(`${id} (${s.user_email}): ${notCard}`);
     continue;
