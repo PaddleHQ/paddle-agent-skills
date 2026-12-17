@@ -245,7 +245,7 @@ With the CLI, each fix is the matching `update` command with the same body, like
 
 If a write returns `forbidden` and the user doesn't want to grant the permission, or the method isn't available, send them to the dashboard instead:
 
-- Default payment link and payment methods — **Paddle > Checkout > Checkout configuration**.
+- Default payment link and payment methods — **Paddle > Checkout > Checkout settings**.
 - Sales tax — **Paddle > My account > Settings > Sales tax**.
 - Balance currency — **Paddle > My account > Settings > Currencies**.
 - Client-side token — **Paddle > My account > Settings > Authentication**.
