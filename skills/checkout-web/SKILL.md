@@ -220,7 +220,7 @@ export function CheckoutContents({ userEmail }: Props) {
 Three things to notice:
 
 1. **`frameTarget`** is a CSS class name (no leading dot). Whatever you set here, you must also render an element with that exact class. Paddle injects the iframe into it.
-2. **`eventCallback`** fires for every event — use the `event.name` to discriminate (`checkout.loaded`, `checkout.items.updated`, `checkout.completed`, `checkout.payment.failed`, etc.). The example keeps the latest event data so a sibling component can show price totals. Taking it from every data event, `checkout.loaded` included, means the totals are right before the first update. Error and warning events have a different shape — see "Reading checkout state" below.
+2. **`eventCallback`** fires for every event — use the `event.name` to discriminate (`checkout.loaded`, `checkout.items.updated`, `checkout.completed`, `checkout.payment.failed`, `checkout.payment.dismissed`, etc.). The example keeps the latest event data so a sibling component can show price totals. Taking it from every data event, `checkout.loaded` included, means the totals are right before the first update. Error and warning events have a different shape — see "Reading checkout state" below.
 3. **`successUrl`** is where Paddle redirects after checkout completes. It must be an absolute `http(s)://` URL, so build it from `window.location.origin`. `Checkout.open()` throws on a relative URL, and a relative URL passed to `initializePaddle` is dropped: checkout emits `checkout.warning` and doesn't redirect. Make this a route that handles post-purchase UX (e.g. shows an order confirmation) — but **do not** rely on it for provisioning; the webhook is the source of truth.
 
 ## Customer pre-fill
@@ -266,17 +266,18 @@ Always **throttle** these calls (1 second is a good default — see the `lodash.
 
 Hook into the `eventCallback` to drive your own UI (running totals, line item breakdowns, applied discounts). The most useful events:
 
-| Event                       | Fires when                                                                | Common use                                          |
-| --------------------------- | ------------------------------------------------------------------------- | --------------------------------------------------- |
-| `checkout.loaded`           | Checkout finishes initial render                                          | Hide a loading spinner, set the initial totals      |
-| `checkout.items.updated`    | Line items change (incl. via `updateItems`)                               | Update a sibling price summary                      |
-| `checkout.customer.created` | New customer is created during checkout                                   | Capture the new `customer.id`                       |
-| `checkout.payment.selected` | User picks a payment method                                               | Conditionally show region-specific copy             |
-| `checkout.completed`        | Customer completes checkout — the payment may still be processing         | Show a thank-you state (grant access from webhooks) |
-| `checkout.error`            | Something went wrong opening checkout                                     | Surface a fallback (mailto, support link)           |
-| `checkout.payment.failed`   | A payment attempt failed (card decline, 3DS, wallet)                      | Show retry guidance — never the raw error           |
-| `checkout.payment.error`    | No payment methods are available (`code: "no_payment_methods_available"`) | Surface a fallback (mailto, support link)           |
-| `checkout.warning`          | Checkout opened, but some prefill or settings values were dropped         | Log it in development to catch bad input            |
+| Event                        | Fires when                                                                | Common use                                             |
+| ---------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `checkout.loaded`            | Checkout finishes initial render                                          | Hide a loading spinner, set the initial totals         |
+| `checkout.items.updated`     | Line items change (incl. via `updateItems`)                               | Update a sibling price summary                         |
+| `checkout.customer.created`  | New customer is created during checkout                                   | Capture the new `customer.id`                          |
+| `checkout.payment.selected`  | User picks a payment method                                               | Conditionally show region-specific copy                |
+| `checkout.completed`         | Customer completes checkout — the payment may still be processing         | Show a thank-you state (grant access from webhooks)    |
+| `checkout.error`             | Something went wrong opening checkout                                     | Surface a fallback (mailto, support link)              |
+| `checkout.payment.failed`    | A payment attempt failed (card decline, 3DS, wallet)                      | Show retry guidance — never the raw error              |
+| `checkout.payment.dismissed` | Customer closes the Apple Pay modal without paying (Apple Pay only)       | Track abandonment — not an error, so no retry guidance |
+| `checkout.payment.error`     | No payment methods are available (`code: "no_payment_methods_available"`) | Surface a fallback (mailto, support link)              |
+| `checkout.warning`           | Checkout opened, but some prefill or settings values were dropped         | Log it in development to catch bad input               |
 
 Error events (`checkout.error`, `checkout.payment.error`) have no `data`. Their `name`, `type`, `code`, `detail`, and `documentation_url` are top-level fields on the event (since `@paddle/paddle-js` 1.6.1). `checkout.warning` has no `name` at all, so match it with `event.type === "checkout.warning"`.
 
