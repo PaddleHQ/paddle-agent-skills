@@ -416,9 +416,9 @@ Only for the Paddle-assisted path, once the specialist has confirmed the store i
 
 **Dates.** Every next billing date must be in the future on import day, so rerun Step 2 and this script just before import. For `past_due` rows, where `renews_at` is the next retry attempt, and for paused rows with no resume date, ask the specialist which date to supply and put it in `migration/billing-dates.json` as `{ "<subscription id>": "<ISO date>" }`.
 
-**Link.** Subscriptions paid through PayPal carry a `payment_processor` of `paypal`, so the script finds them. Nothing in the API marks subscriptions paid through Link, so ask the user how they identify those rows and list the subscription IDs in `migration/link-subscriptions.json` as `["<subscription id>"]`; the script sends them to the customer-led list with the PayPal rows.
+**Link.** Nothing in the API marks subscriptions paid through Link, so ask the user how they identify those rows and list the subscription IDs in `migration/link-subscriptions.json` as `["<subscription id>"]`. If the user has no way to tell, skip the file: the specialist's transfer result catches them. The script sends the listed rows to the customer-led list with the PayPal rows, which it finds from `payment_processor`, and any Stripe row with no `card_brand`, which the API leaves empty for non-card payments.
 
-The script reads those three files and `migration/user-ids.json` (`{ "<email>": "<your user ID>" }`), so fix the inputs rather than the output and the import-day rerun stays complete:
+The script reads those files and `migration/user-ids.json` (`{ "<email>": "<your user ID>" }`), so fix the inputs rather than the output and the import-day rerun stays complete:
 
 ```ts
 // scripts/lemon-squeezy-subscriber-file.ts
@@ -460,11 +460,14 @@ const idMap = JSON.parse(
 const postalCodes = readJson<Record<string, string>>("migration/postal-codes.json", {});
 const billingDates = readJson<Record<string, string>>("migration/billing-dates.json", {});
 const userIds = readJson<Record<string, string>>("migration/user-ids.json", {});
-const linkSubscriptions = new Set(readJson<string[]>("migration/link-subscriptions.json", []));
+const linkSubscriptions = new Set(
+  readJson<(string | number)[]>("migration/link-subscriptions.json", []).map(String),
+);
 const STORE_ID = process.env.LEMON_SQUEEZY_STORE_ID;
 
 const POSTAL_CODE_REQUIRED = new Set(["US", "CA", "IN", "AU", "FR", "DE", "IT", "NL", "ES", "GB"]);
 const IMPORTABLE = new Set(["on_trial", "active", "paused", "past_due"]);
+const PROCESSORS = new Set(["stripe", "paypal"]);
 const byId = <A>(list: Entity<A>[]) => new Map(list.map((e) => [e.id, e.attributes]));
 const customers = byId(inventory.customers);
 const orders = byId(inventory.orders);
@@ -478,23 +481,27 @@ for (const { attributes: r } of inventory["discount-redemptions"]) {
 }
 const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
-// The API marks PayPal in payment_processor and leaves card_brand empty for non-card payments,
-// but nothing marks Link, so those IDs come from the user.
-function whyNotCard(id: string, s: LsSubscription): string | null {
-  if (s.payment_processor !== "stripe") return `paid through ${s.payment_processor}`;
-  if (linkSubscriptions.has(id)) return "paid through Link";
-  if (!s.card_brand) return "no card on the subscription";
-  return null;
-}
-
 const rows: Record<string, unknown>[] = [];
 const customerLed: string[] = [];
 const fixes: string[] = [];
+const importableInStore = new Set<string>();
 
 for (const { id, attributes: s } of inventory.subscriptions) {
   if (STORE_ID && String(s.store_id) !== STORE_ID) continue;
   if (!IMPORTABLE.has(s.status)) continue;
-  const notCard = whyNotCard(id, s);
+  importableInStore.add(id);
+  if (!PROCESSORS.has(s.payment_processor)) {
+    fixes.push(
+      `${id} (${s.user_email}): payment_processor is ${JSON.stringify(s.payment_processor)}`,
+    );
+    continue;
+  }
+  // PayPal is marked in payment_processor and card_brand is empty for non-card payments, but
+  // nothing marks Link, so those IDs come from the user.
+  const notCard =
+    (s.payment_processor === "paypal" && "paid through PayPal") ||
+    (linkSubscriptions.has(id) && "paid through Link") ||
+    (!s.card_brand && "no card on the subscription");
   if (notCard) {
     customerLed.push(`${id} (${s.user_email}): ${notCard}`);
     continue;
@@ -552,6 +559,11 @@ for (const { id, attributes: s } of inventory.subscriptions) {
       lemonSqueezyVariantId: String(s.variant_id),
     }),
   });
+}
+
+for (const id of linkSubscriptions) {
+  if (!importableInStore.has(id))
+    fixes.push(`link-subscriptions.json: ${id} matches no importable subscription in this store`);
 }
 
 const header = Object.keys(rows[0] ?? {});
