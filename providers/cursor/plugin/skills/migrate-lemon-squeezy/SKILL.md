@@ -9,7 +9,7 @@ description: Move a Lemon Squeezy integration to Paddle Billing — audit the co
 
 Use this skill when an app sells through Lemon Squeezy and the user wants to move it to Paddle Billing. It covers the code and data side of the move: finding every Lemon Squeezy touchpoint, reading the store through the Lemon Squeezy API, proposing a Paddle catalog, mapping webhooks and custom data, rebuilding license key delivery, and preparing the file of active subscribers for a Paddle-assisted migration.
 
-The guide [Migrate from Lemon Squeezy to Paddle](https://developer.paddle.com/migrate/other-platforms/lemon-squeezy.md) is the reference for the migration paths and the cutover order. Follow it; don't re-derive it.
+The guide's [migration checklist](https://developer.paddle.com/migrate/other-platforms/lemon-squeezy/migration-checklist.md) is the reference for the migration paths, the cutover order, and keeping billing dates, and its [data and workflow mapping](https://developer.paddle.com/migrate/other-platforms/lemon-squeezy/data-and-workflow-mapping.md) for what each Lemon Squeezy object becomes. Follow them; don't re-derive them.
 
 Pair with:
 
@@ -24,19 +24,19 @@ Pair with:
 ## Read this first
 
 - **Deadline.** Lemon Squeezy stops processing transactions, including renewals, on March 31, 2027. Step 2 reads the Lemon Squeezy API, so run it, and export anything else the user needs, before then. Step 1 works on the codebase alone, and Step 6 works from Step 2's output.
-- **What this skill can't do.** It never moves saved payment details. Paddle-assisted migration is for eligible stores: the user requests it, and a migration specialist confirms eligibility and arranges the transfer of card details, as the guide describes. Subscriptions not paid by card, such as PayPal or Cash App Pay, can't be transferred, and neither can rows the specialist turns down: those customers complete a new Paddle checkout, then the user cancels their Lemon Squeezy subscription.
-- **Read-only against Lemon Squeezy.** Every call to the Lemon Squeezy API in this skill is a `GET`. Don't cancel, update, or delete anything there; cancellation after cutover is the user's decision, made per the guide.
+- **What this skill can't do.** It never moves saved payment details. Paddle-assisted migration is for eligible stores: the user requests it, and a migration specialist confirms eligibility and arranges the transfer of card details, as the checklist describes. Subscriptions paid through PayPal can't have their payment details transferred, and neither can rows the specialist turns down. Renewals on India-issued cards are declined after import. All of those customers complete a new Paddle checkout, then the user cancels their Lemon Squeezy subscription.
+- **Read-only against Lemon Squeezy.** Every call to the Lemon Squeezy API in this skill is a `GET`. Don't cancel, update, or delete anything there; cancellation after cutover is the user's decision, made per the checklist.
 - **Never print the Lemon Squeezy API key.** Read it from `LEMON_SQUEEZY_API_KEY`, never log it, never write it to a file, and never ask the user to paste it into the chat.
-- **Not run against a live store.** The scripts match the Lemon Squeezy [API reference](https://docs.lemonsqueezy.com/api) as of November 2026, but they haven't been run against a real store. If a request fails, or a field is missing or `null` where a script expects a value, read that object's page in the API reference, fix the type and the script to match, and tell the user what differed. Don't guess at field names, and don't drop rows silently: anything a script can't place goes in `needs-fixing.txt`.
+- **Not run against a live store.** The scripts match the Lemon Squeezy [API reference](https://docs.lemonsqueezy.com/api) as of December 2026, but they haven't been run against a real store. If a request fails, or a field is missing or `null` where a script expects a value, read that object's page in the API reference, fix the type and the script to match, and tell the user what differed. Don't guess at field names, and don't drop rows silently: anything a script can't place goes in `needs-fixing.txt`.
 
 ## Decide with the user first
 
 Agree on these before changing anything. **Do not guess.**
 
-1. **Migration path.** Paddle-assisted (card subscriptions imported by Paddle, for eligible stores; a specialist confirms eligibility when they review the user's request), customer-led (customers subscribe again through a Paddle checkout), or both. See the guide's "Choose your migration path". The path decides whether Step 6 is needed, and a store that doesn't qualify moves every subscription through the customer-led path.
+1. **Migration path.** Paddle-assisted (card subscriptions imported by Paddle, for eligible stores; a specialist confirms eligibility when they review the user's request), customer-led (customers subscribe again through a Paddle checkout), or both. See the checklist's "Move your existing subscriptions". The path decides whether Step 6 is needed, and a store that doesn't qualify moves every subscription through the customer-led path.
 2. **Which store.** A Lemon Squeezy API key covers every store in the account. If there's more than one, agree which store moves and set `LEMON_SQUEEZY_STORE_ID`; the catalog proposal and the subscriber file then cover that store only.
 3. **Catalog shape.** Confirm the mapping rules in Step 2 before anything is created: which variants become prices on one product, which become separate products, and what to do with pay-what-you-want and usage-based variants.
-4. **Custom data keys.** Lemon Squeezy code usually passes `checkout[custom][user_id]`. Default to `userId`, which `subscription-sync` reads, plus `lemonSqueezySubscriptionId`, `lemonSqueezyCustomerId`, and `lemonSqueezyVariantId` for subscriptions that replace a Lemon Squeezy one. Use the same keys in checkout `customData`, in the subscriber file, and in the webhook handler.
+4. **Custom data keys.** Lemon Squeezy code usually passes `checkout[custom][user_id]`. Default to `userId`, which `subscription-sync` reads, plus `lemonSqueezySubscriptionId`, `lemonSqueezyCustomerId`, and `lemonSqueezyVariantId` for subscriptions that replace a Lemon Squeezy one, and `licenseKey` on imported subscriptions when the store issues keys (Step 5). Use the same keys in checkout `customData`, in the subscriber file, and in the webhook handler.
 5. **License keys and files.** Whether the app issues license keys or downloads through Lemon Squeezy, and how current customers keep access after cutover (Step 5).
 6. **Where the IDs live.** The `subscription-sync` subscriptions table gets the Lemon Squeezy IDs next to the Paddle ones (Step 4). Keep both sets after cutover for support and reconciliation.
 
@@ -81,7 +81,7 @@ Report what you found as a replace-list, one row per touchpoint, with the Paddle
 | `X-Signature` HMAC-SHA256 hex check of the raw body                                                                                                                                      | `paddle.webhooks.unmarshal(rawBody, secret, signatureHeader)`, which verifies the `Paddle-Signature` header (`ts` and `h1`) and parses the event.                                                                                                                                                                           | `webhooks`                                                   |
 | The webhook event names (`order_created`, `subscription_payment_success`, …)                                                                                                             | The Paddle events in the mapping table in Step 4.                                                                                                                                                                                                                                                                           | `webhooks`, `subscription-sync`                              |
 | Subscription statuses `on_trial`, `active`, `paused`, `past_due`, `unpaid`, `cancelled`, `expired`                                                                                       | `trialing`, `active`, `paused`, `past_due`, `canceled`. A cancellation at the end of the period is `scheduled_change.action: "cancel"` on an `active` subscription until it takes effect. After dunning, Paddle pauses or cancels the subscription based on your settings, so `unpaid` is `paused` or `canceled` in Paddle. | `subscription-sync`                                          |
-| `urls.customer_portal`, `urls.update_payment_method` (signed, 24 hours)                                                                                                                  | A customer portal session from `paddle.customerPortalSessions.create(customerId, [subscriptionId])`: `urls.general.overview` and `urls.subscriptions[].updateSubscriptionPaymentMethod`. Mint per click; don't store the links.                                                                                             | `customer-portal`                                            |
+| `urls.customer_portal`, `urls.update_payment_method` (signed, 6 hours)                                                                                                                   | A customer portal session from `paddle.customerPortalSessions.create(customerId, [subscriptionId])`: `urls.general.overview` and `urls.subscriptions[].updateSubscriptionPaymentMethod`. Mint per click; don't store the links.                                                                                             | `customer-portal`                                            |
 | License API: `POST /v1/licenses/activate`, `validate`, `deactivate`                                                                                                                      | No Paddle feature. Your own keys and endpoints (Step 5).                                                                                                                                                                                                                                                                    | this skill                                                   |
 | Usage records (`POST /v1/usage-records`, `increment` or `set`)                                                                                                                           | Usage-based billing with meters and usage events; see the usage row in Step 2.                                                                                                                                                                                                                                              | `usage-based-billing`                                        |
 | Affiliate tracking (`LemonSqueezy.Affiliate.*`, `affiliate_activated`)                                                                                                                   | None. A third-party affiliate tool.                                                                                                                                                                                                                                                                                         | None                                                         |
@@ -103,20 +103,23 @@ type Entity = { id: string; attributes: Record<string, unknown> };
 
 async function listAll(resource: string): Promise<Entity[]> {
   const out: Entity[] = [];
-  for (let page = 1; ; page++) {
+  for (let page = 1, attempt = 0; ; ) {
     const res = await fetch(
       `https://api.lemonsqueezy.com/v1/${resource}?page[number]=${page}&page[size]=100`,
       { headers: { Authorization: `Bearer ${key}`, Accept: "application/vnd.api+json" } },
     );
-    if (res.status === 429) {
-      await new Promise((r) => setTimeout(r, 60_000)); // 300 calls per minute; wait out the window
-      page--;
+    if ((res.status === 429 || res.status >= 500) && attempt < 5) {
+      // 429 is the 300-calls-a-minute limit, so wait out the window; a 5xx gets a short pause.
+      attempt++;
+      await new Promise((r) => setTimeout(r, res.status === 429 ? 60_000 : 5_000 * attempt));
       continue;
     }
     if (!res.ok) throw new Error(`${resource} page ${page}: HTTP ${res.status}`);
     const body = (await res.json()) as { data: Entity[]; meta?: { page?: { lastPage?: number } } };
     out.push(...body.data);
     if (page >= (body.meta?.page?.lastPage ?? 1)) return out;
+    page++;
+    attempt = 0;
   }
 }
 
@@ -131,6 +134,7 @@ async function main() {
     "discount-redemptions",
     "customers",
     "subscriptions",
+    "subscription-invoices",
     "orders",
     "license-keys",
     "license-key-instances",
@@ -148,26 +152,26 @@ main().catch((e) => {
 });
 ```
 
-Before going further, open the saved file and compare one subscription, one order, and one price against the field names in this step and Step 6; the API reference settles any difference. Orders are included because a subscription's currency comes from its order, and discount redemptions because they're how you find which subscriptions carry a discount. With more than one store, propose the catalog for the agreed store only: products, discounts, and license keys carry a `store_id`; variants and prices don't, so follow them through `product_id` and `variant_id`.
+Before going further, open the saved file and compare one subscription, one order, and one price against the field names in this step and Step 6; the API reference settles any difference. Orders are included because a subscription's discount redemption and license keys hang off its order, and subscription invoices because the currency and current period come from the latest paid one. With more than one store, propose the catalog for the agreed store only: products, discounts, and license keys carry a `store_id`; variants and prices don't, so follow them through `product_id` and `variant_id`.
 
 Then propose the Paddle catalog, variant by variant, and confirm it with the user before Step 3. Read pricing from the Price objects, not the deprecated price fields on variants:
 
-| Lemon Squeezy                                                                                                                                          | Paddle                                                                                                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Variants of one product that differ only by `unit_price` or renewal interval                                                                           | One product with one price per variant, for example "Pro" with "Monthly" and "Annual" prices.                                                                                                                          |
-| Variants that differ by feature set                                                                                                                    | Separate products, each with its own prices.                                                                                                                                                                           |
-| More than one Price object for a variant, or subscriptions whose `first_subscription_item.price_id` isn't the variant's current price (legacy pricing) | One extra price per distinct legacy amount, on the same product. Subscribers to be imported need a catalog price; for new sales only, a custom price on the transaction is the alternative.                            |
-| `category: subscription` with `renewal_interval_unit` and `renewal_interval_quantity`                                                                  | `billing_cycle: { interval, frequency }`. Intervals are `day`, `week`, `month`, and `year` on both sides.                                                                                                              |
-| `trial_interval_unit` and `trial_interval_quantity`                                                                                                    | `trial_period: { interval, frequency }` on the price. Paid and cardless trials are options; see `catalog-setup`.                                                                                                       |
-| `category: one_time`                                                                                                                                   | A price with no `billing_cycle`.                                                                                                                                                                                       |
-| `setup_fee_enabled` with `setup_fee`                                                                                                                   | No setup fee on a price. Add a one-time price for the fee and sell both in one checkout.                                                                                                                               |
-| `scheme: package` with `package_size`, or `scheme: graduated` or `volume` with `tiers`                                                                 | No direct equivalent for tiered unit pricing. Model each tier the user sells as its own price, or use quantity limits on one price. Flag it and ask.                                                                   |
-| `category: pwyw` (`min_price`, `suggested_price`)                                                                                                      | No direct equivalent. Flag it. Options: a fixed price, a few preset prices, or a transaction created server-side with a custom price for the amount the customer chose.                                                |
-| `category: lead_magnet`                                                                                                                                | A price with a unit price of zero.                                                                                                                                                                                     |
-| `usage_aggregation` set (usage-based)                                                                                                                  | `usage-based-billing`. It's early access (beta) and doesn't bill usage in arrears, so flag it, confirm the user has access, and agree how metered variants translate.                                                  |
-| Variant `has_license_keys`, `license_activation_limit`, `license_length_*`                                                                             | Nothing in the catalog. Store these limits in your own license table (Step 5).                                                                                                                                         |
-| `tax_code` `saas`, `eservice`, `ebook`                                                                                                                 | `tax_category`: `saas` stays `saas`; `ebook` becomes `ebooks`, which needs approval; `eservice` becomes `saas`, `standard`, or `digital-goods` (needs approval) depending on what's sold, so ask. See `catalog-setup`. |
-| Discounts                                                                                                                                              | See "Discounts" below.                                                                                                                                                                                                 |
+| Lemon Squeezy                                                                                                                                          | Paddle                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Variants of one product that differ only by `unit_price` or renewal interval                                                                           | One product with one price per variant, for example "Pro" with "Monthly" and "Annual" prices.                                                                                                                                   |
+| Variants that differ by feature set                                                                                                                    | Separate products, each with its own prices.                                                                                                                                                                                    |
+| More than one Price object for a variant, or subscriptions whose `first_subscription_item.price_id` isn't the variant's current price (legacy pricing) | One extra price per distinct legacy amount, on the same product, or a discount per amount (Step 3). Subscribers to be imported need one or the other; for new sales only, a custom price on the transaction is the alternative. |
+| `category: subscription` with `renewal_interval_unit` and `renewal_interval_quantity`                                                                  | `billing_cycle: { interval, frequency }`. Intervals are `day`, `week`, `month`, and `year` on both sides.                                                                                                                       |
+| `trial_interval_unit` and `trial_interval_quantity`                                                                                                    | `trial_period: { interval, frequency }` on the price. Paid and cardless trials are options; see `catalog-setup`.                                                                                                                |
+| `category: one_time`                                                                                                                                   | A price with no `billing_cycle`.                                                                                                                                                                                                |
+| `setup_fee_enabled` with `setup_fee`                                                                                                                   | No setup fee on a price. Add a one-time price for the fee and sell both in one checkout.                                                                                                                                        |
+| `scheme: package` with `package_size`, or `scheme: graduated` or `volume` with `tiers`                                                                 | No direct equivalent for tiered unit pricing. Model each tier the user sells as its own price, or use quantity limits on one price. Flag it and ask.                                                                            |
+| `category: pwyw` (`min_price`, `suggested_price`)                                                                                                      | No direct equivalent. Flag it. Options: a fixed price, a few preset prices, or a transaction created server-side with a custom price for the amount the customer chose.                                                         |
+| `category: lead_magnet`                                                                                                                                | A price with a unit price of zero.                                                                                                                                                                                              |
+| `usage_aggregation` set (usage-based)                                                                                                                  | `usage-based-billing`. It's early access (beta) and doesn't bill usage in arrears, so flag it, confirm the user has access, and agree how metered variants translate.                                                           |
+| Variant `has_license_keys`, `license_activation_limit`, `license_length_*`                                                                             | Nothing in the catalog. Store these limits in your own license table (Step 5).                                                                                                                                                  |
+| `tax_code` `saas`, `eservice`, `ebook`                                                                                                                 | `tax_category`: `saas` stays `saas`; `ebook` becomes `ebooks`, which needs approval; `eservice` becomes `saas`, `standard`, or `digital-goods` (needs approval) depending on what's sold, so ask. See `catalog-setup`.          |
+| Discounts                                                                                                                                              | See "Discounts" below.                                                                                                                                                                                                          |
 
 Amounts are in the smallest currency unit on both sides, so copy `unit_price` into `unit_price.amount` as a string. `unit_price` is `null` on graduated and volume prices, where the amounts are in `tiers`, and on usage-based prices, where it's `unit_price_decimal`; both are flagged rows above. Lemon Squeezy variants have one price in one currency; add `unit_price_overrides` in Paddle only if the user wants country-specific prices.
 
@@ -200,11 +204,14 @@ Then write the map from Lemon Squeezy IDs to Paddle IDs and commit it: the app r
 {
   "prices": { "67890": "pri_01h...", "67891": "pri_01h..." },
   "variants": { "2468": { "product_id": "pro_01h...", "price_id": "pri_01h..." } },
-  "discounts": { "1234": "dsc_01h..." }
+  "discounts": { "1234": "dsc_01h..." },
+  "legacyDiscounts": { "67891": "dsc_01h..." }
 }
 ```
 
 Key `prices` by Lemon Squeezy Price ID, because that's what a subscription item references and it distinguishes legacy pricing. `variants` is the lookup for checkout links that only know a variant, and for subscriptions on a free trial, which have no item yet. Confirm every Paddle ID exists before you write it, for example with `paddle.prices.get(id)`.
+
+**Legacy pricing as a discount.** Instead of one extra price per legacy amount, keep the current price and create a Paddle discount per legacy amount that brings it down to what the subscriber actually pays, read from `subtotal` on their latest paid `initial` or `renewal` invoice (an `updated` invoice is a plan change). Map the legacy Lemon Squeezy price ID to the current Paddle price in `prices` and to the discount in `legacyDiscounts`; Step 6 then sets `discount_id` on those rows.
 
 Add a small lookup the app can import, so checkout and webhook code don't hard-code IDs:
 
@@ -217,6 +224,7 @@ export type IdMap = {
   prices: Record<string, string>;
   variants: Record<string, { product_id: string; price_id: string }>;
   discounts: Record<string, string>;
+  legacyDiscounts?: Record<string, string>;
 };
 
 export const idMap: IdMap =
@@ -352,7 +360,7 @@ async function onAdjustment(event: AdjustmentCreatedEvent | AdjustmentUpdatedEve
 
 The `subscription_cancelled` row is `event.data.scheduledChange?.action === "cancel"` on a `subscription.updated`: access continues until `scheduledChange.effectiveAt`, and `subscription-sync` already stores it. Keep every handler idempotent and ordered by `occurredAt`, as `webhooks` describes; Lemon Squeezy retried a webhook only three times, so code that assumed one delivery needs the guard now.
 
-After an assisted import, Paddle also returns a file mapping Lemon Squeezy subscription IDs to Paddle IDs. Use it to check the columns above, and to fill them for any row whose custom data didn't carry the IDs. Keep the old IDs for support and reconciliation; don't drop them after cutover.
+Keep the Lemon Squeezy IDs for support and reconciliation; don't drop them after cutover.
 
 ## Step 5: Rebuild license keys and file delivery
 
@@ -377,7 +385,7 @@ CREATE TABLE license_keys (
   key TEXT PRIMARY KEY,
   customer_id TEXT NOT NULL,            -- "ctm_01h..."
   subscription_id TEXT,                 -- "sub_01h...", null for one-time purchases
-  transaction_id TEXT NOT NULL UNIQUE,  -- "txn_01h..."; one key per purchase
+  transaction_id TEXT UNIQUE,           -- "txn_01h..."; one key per purchase, null for an imported key
   product_id TEXT NOT NULL,             -- "pro_01h..."
   activation_limit INT,
   status TEXT NOT NULL DEFAULT 'active', -- 'active' | 'suspended' | 'disabled' | 'expired'
@@ -392,31 +400,37 @@ CREATE TABLE license_activations (
 );
 ```
 
-For customers who already hold a Lemon Squeezy key, decide with the user how they keep access: issue new keys after the import and tell customers, or import the existing key strings from the Step 2 inventory (`license-keys` returns the full `key`, `activation_limit`, `expires_at`, and `status`; `license-key-instances` the activations) against the Paddle customer and subscription IDs from the file Paddle returns after import. Either way, the app must stop calling the Lemon Squeezy License API before cutover.
+For customers who already hold a Lemon Squeezy key, decide with the user how they keep access: issue new keys after the import and tell customers, or import the existing key strings from the Step 2 inventory (`license-keys` returns the full `key`, `activation_limit`, `expires_at`, and `status`; `license-key-instances` the activations) against the Paddle customer and subscription IDs that `subscription.imported` delivers (Step 4). The cheaper route for the second option is to pass each key in the subscriber file's custom data as `licenseKey` (Step 6) and extend `saveLemonSqueezyIds` in Step 4 to insert it into `license_keys` on `subscription.imported`, with no `transaction_id` and the limit and expiry looked up in the inventory; the handler as written stores only the IDs. An order with more than one key is listed in `follow-ups.txt` instead; load those from the inventory by the Lemon Squeezy IDs the event carries. Paddle copies a subscription's custom data to its renewals, so the key then appears on every renewal transaction and webhook. Either way, the app must stop calling the Lemon Squeezy License API before cutover.
 
 ## Step 6: Prepare the subscriber file
 
-Only for the Paddle-assisted path, once the specialist has confirmed the store is eligible. The specialist sends the template; this step builds the data for it from the Step 2 inventory and the Step 3 ID map, one row per subscription that Paddle can import. The script's keys are placeholders: map them onto the template you're given.
+Only for the Paddle-assisted path, once the specialist has confirmed the store is eligible. The specialist sends the template; this step fills it from the Step 2 inventory, the orders export from the Lemon Squeezy dashboard, and the Step 3 production ID map, one row per subscription that Paddle can import. Paddle fills the card columns (`vault_provider`, `card_token`, `card_holder_name`, `card_expiry_month`, `card_expiry_year`, `network_transaction_id`) from the transferred payment details, so the script writes them empty. Leave any other column you can't fill for the specialist.
 
-| Field                        | From Lemon Squeezy                                                                                                                                                                                     |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Customer email and name      | `user_email`, `user_name` on the subscription                                                                                                                                                          |
-| Country                      | `country` on the customer                                                                                                                                                                              |
-| Postal code                  | Not in the API. See "Postal codes" below.                                                                                                                                                              |
-| Status                       | `status`: `on_trial`, `active`, `paused`, `past_due` import; `cancelled`, `expired`, and `unpaid` don't                                                                                                |
-| Currency                     | `currency` on the subscription's order (`order_id`)                                                                                                                                                    |
-| Next billing date            | `renews_at`; `trial_ends_at` while `on_trial`; `pause.resumes_at` while `paused`. See "Dates" below.                                                                                                   |
-| Paddle price ID and quantity | `first_subscription_item.price_id` through the ID map, and `first_subscription_item.quantity`. The variant mapping only when the item is `null`, which it is during a free trial.                      |
-| External IDs                 | The Lemon Squeezy subscription `id`, and `customer_id`                                                                                                                                                 |
-| Discount (optional)          | A discount redemption on the subscription's order whose discount has a `duration` of `repeating` or `forever`, through the ID map                                                                      |
-| Custom data (optional)       | Your user ID plus the Lemon Squeezy subscription, customer, and variant IDs, under the keys agreed above, so `subscription.imported` carries them back and the handler in Step 4 fills the new columns |
-| Payment details reference    | Leave it to the specialist. Nothing in this skill fills it.                                                                                                                                            |
+| Column                                                         | From Lemon Squeezy                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `customer_email`, `customer_full_name`, `customer_external_id` | `user_email`, `user_name`, and `customer_id` on the subscription                                                                                                                                                                                          |
+| `address_country_code`, `address_city`, `address_postal_code`  | The orders export. See "Addresses" below.                                                                                                                                                                                                                 |
+| `status`                                                       | `on_trial` becomes `trialing`; `active` and `paused` stay. `past_due` and `unpaid` go to `needs-fixing.txt`, and so does any status the script doesn't know; `cancelled` and `expired` don't import.                                                      |
+| `currency_code`                                                | `currency` on the latest billed subscription invoice, or on the order while there's none                                                                                                                                                                  |
+| `started_at`                                                   | `created_at` on the subscription                                                                                                                                                                                                                          |
+| `collection_mode`                                              | `automatic`                                                                                                                                                                                                                                               |
+| `current_period_started_at`                                    | `created_at` on the latest billed subscription invoice, or on the subscription while there's none                                                                                                                                                         |
+| `current_period_ends_at`                                       | `renews_at`, or `trial_ends_at` while `on_trial`. See "Dates" below.                                                                                                                                                                                      |
+| `trial_period_frequency`, `trial_period_interval`              | `trial_interval_quantity` and `trial_interval_unit` on the variant's latest price, for `trialing` rows only                                                                                                                                               |
+| `subscription_external_id`                                     | The subscription `id`                                                                                                                                                                                                                                     |
+| `discount_id`, `discount_remaining_cycles`                     | A `repeating` or `forever` discount redeemed on the subscription's order, through the ID map, or the legacy-pricing discount from Step 3. See "Discounts" below.                                                                                          |
+| `subscription_custom_data_key_1` and `_value_1` onwards        | Your user ID, the Lemon Squeezy subscription, customer, and variant IDs under the keys agreed above, and `licenseKey` when the store delivers keys (Step 5), so `subscription.imported` carries them back and the handler in Step 4 fills the new columns |
+| `price_id_1`, `quantity_1`                                     | `first_subscription_item.price_id` through the ID map and `first_subscription_item.quantity`; the variant mapping and a quantity of 1 while the item is `null`, which it is during a free trial                                                           |
 
-**Postal codes.** Required in some countries because tax depends on them; the template lists which, so make `POSTAL_CODE_REQUIRED` in the script match it. The customer object has city, region, and country only, but the orders export from the Lemon Squeezy dashboard has a `postal_code` column. Build `migration/postal-codes.json` from it as `{ "<order_id>": "<postal_code>" }`, and ask customers for anything missing.
+**Addresses.** The customer object's city and region often differ from the billing address, so take `country`, `city`, and `postal_code` from the orders export and build `migration/addresses.json` from it as `{ "<order_id>": { "country": "US", "city": "Austin", "postal_code": "78701" } }`, with the two-letter country code; every row needs an entry. Paddle requires a postal code in ten countries, AU, CA, DE, ES, FR, GB, IN, IT, NL, and US ([Supported countries](https://developer.paddle.com/concepts/sell/supported-countries-locales.md)), and Lemon Squeezy postal codes are often a state code, a full address, or a code from another country, so the script checks that the value looks like a postal code for its country and sends the rest to `needs-fixing.txt`. Ask those customers.
 
-**Dates.** Every next billing date must be in the future on import day, so rerun Step 2 and this script just before import. For `past_due` rows, where `renews_at` is the next retry attempt, and for paused rows with no resume date, ask the specialist which date to supply and put it in `migration/billing-dates.json` as `{ "<subscription id>": "<ISO date>" }`.
+**Dates.** `current_period_ends_at` must be in the future on import day, so rerun Step 2 and this script just before import. An `active` subscription whose `renews_at` passed more than seven days ago isn't being billed by Lemon Squeezy, so it's left out. A `past_due` or `unpaid` subscription is in Lemon Squeezy's payment retries: rerun after it recovers to `active`, or move it to the customer-led path. A `paused` subscription whose `renews_at` has passed is left for the specialist. A subscription whose latest invoice is still `pending` has just renewed, so its period start and discount count are stale: rerun once it's paid. All of these land in `needs-fixing.txt`. Test-mode subscriptions are skipped.
 
-The script reads those two files and `migration/user-ids.json` (`{ "<email>": "<your user ID>" }`), so fix the inputs rather than the output and the import-day rerun stays complete:
+**Discounts.** A `once` discount was used up on the first invoice, so only `repeating` and `forever` redemptions carry over; a redeemed discount that's missing from the inventory is reported, since its duration is unknown. For `repeating`, `discount_remaining_cycles` is `duration_in_months` in billing cycles minus the cycles billed so far, counting `initial` and `renewal` invoices that were paid, even if refunded since; an `updated` invoice is a plan change, not a cycle. A discount whose cycles have all been billed is left off, so the row imports at full price. While a discount is still running, these go to `needs-fixing.txt`: no Paddle discount for it, a legacy-pricing discount on the same row (the template takes one), and, for `repeating` only, a price that bills weekly or daily, a duration that doesn't divide evenly into cycles, a plan change in the history (the cycle maths assumes one interval), and a `paused` status (invoices voided during the pause make the count unreliable). If a real export shows a paid $0 `initial` invoice at the start of a trial, exclude it from the count.
+
+**PayPal and Indian cards.** `payment_processor` marks the PayPal rows, and the script sends them to the customer-led list. Renewals on India-issued cards are declined after import, and the API doesn't give the card's issuing country, so the billing address stands in for it: rows with an address in India go to the customer-led list too. Check that list, since a customer in India paying with a foreign card can go back in the file, and an Indian card behind a foreign address imports and fails at renewal. Every other Stripe-processed subscription imports, including Google Pay, which has come through in a real export. The API leaves `card_brand` empty for wallet payments, so don't sort rows by it. The specialist's transfer result is final: rows it turns down go customer-led as well.
+
+The script reads `migration/addresses.json` and `migration/user-ids.json` (`{ "<email>": "<your user ID>" }`), so fix the inputs rather than the output and the import-day rerun stays complete. The template's column order may differ from the script's, so match it:
 
 ```ts
 // scripts/lemon-squeezy-subscriber-file.ts
@@ -433,19 +447,39 @@ type LsSubscription = {
   user_email: string;
   status: string;
   payment_processor: string;
-  card_brand: string | null;
   trial_ends_at: string | null;
   renews_at: string | null;
-  pause: { mode: string; resumes_at: string | null } | null;
   first_subscription_item: { price_id: number; quantity: number } | null;
+  created_at: string;
+  test_mode: boolean;
 };
+type LsPrice = {
+  variant_id: number;
+  renewal_interval_unit: string | null;
+  renewal_interval_quantity: number | null;
+  trial_interval_unit: string | null;
+  trial_interval_quantity: number | null;
+  created_at: string;
+};
+type LsInvoice = {
+  subscription_id: number;
+  billing_reason: string;
+  status: string;
+  currency: string;
+  created_at: string;
+};
+type LsDiscount = { duration: string; duration_in_months: number | null };
 type Inventory = {
   subscriptions: Entity<LsSubscription>[];
-  customers: Entity<{ country: string | null }>[];
   orders: Entity<{ currency: string }>[];
-  discounts: Entity<{ duration: string }>[];
+  prices: Entity<LsPrice>[];
+  discounts: Entity<LsDiscount>[];
   "discount-redemptions": Entity<{ discount_id: number; order_id: number }>[];
+  "subscription-invoices": Entity<LsInvoice>[];
+  "license-keys": Entity<{ order_id: number; key: string; status: string }>[];
 };
+type Address = { country?: string; city?: string; postal_code?: string };
+type Redemption = { discountId: string; discount: LsDiscount | undefined };
 
 const readJson = <T>(path: string, fallback: T): T =>
   existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : fallback;
@@ -455,22 +489,83 @@ const inventory = JSON.parse(
 const idMap = JSON.parse(
   readFileSync("src/config/lemon-squeezy-id-map.production.json", "utf8"),
 ) as IdMap;
-const postalCodes = readJson<Record<string, string>>("migration/postal-codes.json", {});
-const billingDates = readJson<Record<string, string>>("migration/billing-dates.json", {});
-const userIds = readJson<Record<string, string>>("migration/user-ids.json", {});
+const addresses = readJson<Record<string, Address>>("migration/addresses.json", {});
+const userIds = new Map(
+  Object.entries(readJson<Record<string, string>>("migration/user-ids.json", {})).map(
+    ([email, userId]) => [email.trim().toLowerCase(), userId],
+  ),
+);
 const STORE_ID = process.env.LEMON_SQUEEZY_STORE_ID;
 
-const POSTAL_CODE_REQUIRED = new Set(["US", "CA", "IN", "AU", "FR", "DE", "IT", "NL", "ES", "GB"]);
-const IMPORTABLE = new Set(["on_trial", "active", "paused", "past_due"]);
+// The countries where Paddle requires a postal code, with the shape a real one has there.
+const POSTAL_CODE_FORMAT: Record<string, RegExp> = {
+  AU: /^\d{4}$/,
+  CA: /^[A-Z]\d[A-Z] ?\d[A-Z]\d$/i,
+  DE: /^\d{5}$/,
+  ES: /^\d{5}$/,
+  FR: /^\d{5}$/,
+  GB: /^[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}$/i,
+  IN: /^\d{6}$/,
+  IT: /^\d{5}$/,
+  NL: /^\d{4} ?[A-Z]{2}$/i,
+  US: /^\d{5}(-\d{4})?$/,
+};
+const STATUS: Record<string, string> = { on_trial: "trialing", active: "active", paused: "paused" };
+const IN_DUNNING = new Set(["past_due", "unpaid"]);
+const NOT_IMPORTED = new Set(["cancelled", "expired"]);
+const PROCESSORS = new Set(["stripe", "paypal"]);
+// A billing cycle is a charge for a period that ran, even if it was refunded later.
+// An "updated" invoice is a plan change, not a cycle.
+const CYCLE_REASONS = new Set(["initial", "renewal"]);
+const BILLED_STATUSES = new Set(["paid", "partial_refund", "refunded"]);
+const MONTHS_PER_UNIT: Record<string, number> = { month: 1, year: 12 };
+const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
+const CUSTOM_DATA_SLOTS = 5;
+const CARD_COLUMNS = [
+  "vault_provider",
+  "card_token",
+  "card_holder_name",
+  "card_expiry_month",
+  "card_expiry_year",
+  "network_transaction_id",
+];
+
 const byId = <A>(list: Entity<A>[]) => new Map(list.map((e) => [e.id, e.attributes]));
-const customers = byId(inventory.customers);
 const orders = byId(inventory.orders);
+const prices = byId(inventory.prices);
 const discounts = byId(inventory.discounts);
-const recurringDiscountByOrder = new Map<string, string>();
+// A variant can have had several prices (legacy pricing); a subscription with no item yet,
+// which is one on a free trial, gets the latest.
+const latestPriceByVariant = new Map<string, LsPrice>();
+for (const { attributes: price } of inventory.prices) {
+  const current = latestPriceByVariant.get(String(price.variant_id));
+  if (!current || price.created_at > current.created_at) {
+    latestPriceByVariant.set(String(price.variant_id), price);
+  }
+}
+const redemptionByOrder = new Map<string, Redemption>();
 for (const { attributes: r } of inventory["discount-redemptions"]) {
-  const duration = discounts.get(String(r.discount_id))?.duration;
-  if (duration === "repeating" || duration === "forever") {
-    recurringDiscountByOrder.set(String(r.order_id), String(r.discount_id));
+  redemptionByOrder.set(String(r.order_id), {
+    discountId: String(r.discount_id),
+    discount: discounts.get(String(r.discount_id)),
+  });
+}
+const invoicesBySubscription = new Map<string, LsInvoice[]>();
+for (const { attributes: invoice } of inventory["subscription-invoices"]) {
+  const list = invoicesBySubscription.get(String(invoice.subscription_id)) ?? [];
+  list.push(invoice);
+  invoicesBySubscription.set(String(invoice.subscription_id), list);
+}
+for (const list of invoicesBySubscription.values()) {
+  list.sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+const licenseKeysByOrder = new Map<string, string[]>();
+for (const { attributes: key } of inventory["license-keys"]) {
+  if (key.status === "active" || key.status === "inactive") {
+    licenseKeysByOrder.set(String(key.order_id), [
+      ...(licenseKeysByOrder.get(String(key.order_id)) ?? []),
+      key.key,
+    ]);
   }
 }
 const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
@@ -478,69 +573,174 @@ const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 const rows: Record<string, unknown>[] = [];
 const customerLed: string[] = [];
 const fixes: string[] = [];
+const followUps: string[] = [];
 
 for (const { id, attributes: s } of inventory.subscriptions) {
+  if (s.test_mode) continue;
   if (STORE_ID && String(s.store_id) !== STORE_ID) continue;
-  if (!IMPORTABLE.has(s.status)) continue;
-  // Lemon Squeezy processes cards through Stripe; PayPal subscriptions carry "paypal", and
-  // card_brand is empty for any non-card payment.
-  if (s.payment_processor !== "stripe" || !s.card_brand) {
-    customerLed.push(`${id} (${s.user_email}): not paid by card`);
+  if (NOT_IMPORTED.has(s.status)) continue;
+  if (IN_DUNNING.has(s.status)) {
+    fixes.push(
+      `${id} (${s.user_email}): ${s.status}: Lemon Squeezy is retrying the payment, so rerun after it recovers to active, or move it to the customer-led path`,
+    );
     continue;
   }
-  const country = customers.get(String(s.customer_id))?.country;
-  const currency = orders.get(String(s.order_id))?.currency;
-  const postalCode = postalCodes[String(s.order_id)];
+  const status = STATUS[s.status];
+  if (!status) {
+    fixes.push(
+      `${id} (${s.user_email}): status ${JSON.stringify(s.status)} isn't one this script knows`,
+    );
+    continue;
+  }
+  if (!PROCESSORS.has(s.payment_processor)) {
+    fixes.push(
+      `${id} (${s.user_email}): payment_processor is ${JSON.stringify(s.payment_processor)}`,
+    );
+    continue;
+  }
+  const address = addresses[String(s.order_id)];
+  const rawCountry = address?.country?.trim().toUpperCase() ?? "";
+  const country = rawCountry === "UK" ? "GB" : rawCountry;
+  const notImportable =
+    (s.payment_processor === "paypal" && "paid through PayPal") ||
+    (country === "IN" &&
+      "billing address in India, standing in for the card's country, which the API doesn't give: renewals on India-issued cards are declined");
+  if (notImportable) {
+    customerLed.push(`${id} (${s.user_email}): ${notImportable}`);
+    continue;
+  }
+  const postalCode = address?.postal_code?.trim() ?? "";
+  const postalFormat = POSTAL_CODE_FORMAT[country];
   const lsPriceId = s.first_subscription_item?.price_id;
   const priceId = lsPriceId
     ? idMap.prices[String(lsPriceId)]
     : idMap.variants[String(s.variant_id)]?.price_id;
-  const lsDiscountId = recurringDiscountByOrder.get(String(s.order_id));
-  const nextBillingDate =
-    billingDates[id] ??
-    (s.status === "on_trial"
-      ? s.trial_ends_at
-      : s.status === "paused"
-        ? s.pause?.resumes_at
-        : s.renews_at);
+  const price = lsPriceId
+    ? prices.get(String(lsPriceId))
+    : latestPriceByVariant.get(String(s.variant_id));
+  const invoices = invoicesBySubscription.get(id) ?? [];
+  const cycleInvoices = invoices.filter(
+    (i) => CYCLE_REASONS.has(i.billing_reason) && BILLED_STATUSES.has(i.status),
+  );
+  const latestCycleInvoice = cycleInvoices[0];
+  const currency = latestCycleInvoice?.currency ?? orders.get(String(s.order_id))?.currency;
+  const periodEndsAt = s.status === "on_trial" ? s.trial_ends_at : s.renews_at;
+  // new Date("") is Invalid Date, so a missing date fails the checks below as well as a past one.
+  const periodEnd = new Date(periodEndsAt ?? "");
+  const lapsed = s.status === "active" && Date.now() - periodEnd.getTime() > SEVEN_DAYS;
+  const redemption = redemptionByOrder.get(String(s.order_id));
+  const legacyDiscountId = lsPriceId ? idMap.legacyDiscounts?.[String(lsPriceId)] : undefined;
+  let discountId = legacyDiscountId;
+  let remainingCycles: number | "" = "";
+  let discountProblem: string | false = false;
+  if (redemption && !redemption.discount) {
+    discountProblem = `discount ${redemption.discountId} was redeemed but is missing from the inventory`;
+  } else if (redemption?.discount && redemption.discount.duration !== "once") {
+    const { discountId: lsDiscountId, discount } = redemption;
+    const monthsPerCycle =
+      (MONTHS_PER_UNIT[price?.renewal_interval_unit ?? ""] ?? NaN) *
+      (price?.renewal_interval_quantity ?? NaN);
+    const cycles = (discount.duration_in_months ?? NaN) / monthsPerCycle;
+    // The redemption is on the order that started this subscription, so every cycle counts.
+    const billed = cycleInvoices.length;
+    const forever = discount.duration === "forever";
+    if (!forever && !Number.isInteger(cycles)) {
+      discountProblem = `discount ${lsDiscountId} repeats for ${discount.duration_in_months} months, which isn't a whole number of ${price?.renewal_interval_quantity} ${price?.renewal_interval_unit} cycles`;
+    } else if (forever || cycles > billed) {
+      const paddleDiscountId = idMap.discounts[lsDiscountId];
+      if (!paddleDiscountId) {
+        discountProblem = `no Paddle discount for ${lsDiscountId}`;
+      } else if (legacyDiscountId) {
+        discountProblem =
+          "a running discount and a legacy-pricing discount: the template takes one";
+      } else if (!forever && invoices.some((i) => i.billing_reason === "updated")) {
+        discountProblem = `discount ${lsDiscountId} is still running across a plan change, so count its remaining cycles by hand`;
+      } else if (!forever && status === "paused") {
+        discountProblem = `discount ${lsDiscountId} is still running on a paused subscription, so count its remaining cycles by hand`;
+      } else {
+        discountId = paddleDiscountId;
+        if (!forever) remainingCycles = cycles - billed;
+      }
+    }
+    // Otherwise every discounted cycle has been billed, and the row imports at full price.
+  }
+  const licenseKeys = licenseKeysByOrder.get(String(s.order_id)) ?? [];
+  const userId = userIds.get(s.user_email.trim().toLowerCase());
+  const customData = Object.entries({
+    userId,
+    lemonSqueezySubscriptionId: id,
+    lemonSqueezyCustomerId: String(s.customer_id),
+    lemonSqueezyVariantId: String(s.variant_id),
+    licenseKey: licenseKeys.length === 1 ? licenseKeys[0] : undefined,
+  }).filter(([, value]) => value);
   const problems = [
-    !country && "no country",
-    country && POSTAL_CODE_REQUIRED.has(country) && !postalCode && "postal code required",
-    !currency && "no currency: order missing from the inventory",
+    !address && `no address for order ${s.order_id} in addresses.json`,
+    address &&
+      !/^[A-Z]{2}$/.test(country) &&
+      `country "${address.country ?? ""}" isn't a two-letter code`,
+    postalFormat && !postalCode && "postal code required",
+    postalFormat &&
+      postalCode &&
+      !postalFormat.test(postalCode) &&
+      `postal code "${postalCode}" doesn't look like a ${country} postal code`,
+    !currency && "no currency: no billed invoice, and the order is missing from the inventory",
     !priceId &&
       (lsPriceId
         ? `no Paddle price for Lemon Squeezy price ${lsPriceId} (legacy pricing?)`
         : `no Paddle price for variant ${s.variant_id}`),
-    lsDiscountId && !idMap.discounts[lsDiscountId] && `no Paddle discount for ${lsDiscountId}`,
-    s.status === "past_due" && !billingDates[id] && "past_due: date from the specialist needed",
-    // new Date(null) is Invalid Date, so a missing date fails this check as well as a past one.
-    !(new Date(nextBillingDate ?? "") > new Date()) &&
-      `next billing date ${nextBillingDate ?? "(none)"} isn't in the future`,
+    discountProblem,
+    invoices[0]?.status === "pending" &&
+      "latest invoice is pending: it just renewed, so rerun once it's paid",
+    status === "trialing" &&
+      !(price?.trial_interval_unit && price.trial_interval_quantity) &&
+      "trialing, but the price has no trial settings",
+    lapsed &&
+      "renews_at passed more than 7 days ago: Lemon Squeezy isn't billing it, so leave it out",
+    !lapsed &&
+      !(periodEnd > new Date()) &&
+      (s.status === "paused"
+        ? `paused with renews_at ${periodEndsAt ?? "(none)"} in the past: leave it for the specialist`
+        : `current period ends ${periodEndsAt ?? "(none)"}: not in the future, take a fresh inventory on import day`),
   ].filter(Boolean);
   if (problems.length) {
     fixes.push(`${id} (${s.user_email}): ${problems.join("; ")}`);
     continue;
   }
-  rows.push({
-    email: s.user_email,
-    name: s.user_name,
-    country,
-    postal_code: postalCode ?? "",
-    status: s.status,
-    currency,
-    next_billing_date: nextBillingDate,
-    paddle_price_id: priceId,
-    quantity: s.first_subscription_item?.quantity ?? 1,
-    paddle_discount_id: lsDiscountId ? idMap.discounts[lsDiscountId] : "",
-    lemon_squeezy_subscription_id: id,
-    lemon_squeezy_customer_id: String(s.customer_id),
-    custom_data: JSON.stringify({
-      userId: userIds[s.user_email],
-      lemonSqueezySubscriptionId: id,
-      lemonSqueezyCustomerId: String(s.customer_id),
-      lemonSqueezyVariantId: String(s.variant_id),
-    }),
-  });
+  // Neither gap should hold up the billing import; the app links these rows after it.
+  const gaps = [
+    !userId && `no user ID for ${s.user_email} in user-ids.json`,
+    licenseKeys.length > 1 &&
+      `${licenseKeys.length} license keys on order ${s.order_id}, none in the custom data`,
+  ].filter(Boolean);
+  if (gaps.length) followUps.push(`${id} (${s.user_email}): ${gaps.join("; ")}`);
+  const row: Record<string, unknown> = {
+    customer_email: s.user_email,
+    customer_full_name: s.user_name,
+    customer_external_id: String(s.customer_id),
+    address_country_code: country,
+    address_city: address?.city ?? "",
+    address_postal_code: postalCode,
+    status,
+    currency_code: currency,
+    started_at: s.created_at,
+    collection_mode: "automatic",
+    current_period_started_at: latestCycleInvoice?.created_at ?? s.created_at,
+    current_period_ends_at: periodEndsAt,
+    trial_period_frequency: status === "trialing" ? price?.trial_interval_quantity : "",
+    trial_period_interval: status === "trialing" ? price?.trial_interval_unit : "",
+    subscription_external_id: id,
+    discount_id: discountId ?? "",
+    discount_remaining_cycles: remainingCycles,
+    price_id_1: priceId,
+    quantity_1: s.first_subscription_item?.quantity ?? 1,
+  };
+  for (let i = 0; i < CUSTOM_DATA_SLOTS; i++) {
+    const [key, value] = customData[i] ?? ["", ""];
+    row[`subscription_custom_data_key_${i + 1}`] = key;
+    row[`subscription_custom_data_value_${i + 1}`] = value;
+  }
+  for (const column of CARD_COLUMNS) row[column] = "";
+  rows.push(row);
 }
 
 const header = Object.keys(rows[0] ?? {});
@@ -550,14 +750,17 @@ const csv = [header.map(csvCell), ...rows.map((r) => header.map((h) => csvCell(r
 writeFileSync("migration/subscribers.csv", csv);
 writeFileSync("migration/needs-fixing.txt", fixes.join("\n"));
 writeFileSync("migration/customer-led.txt", customerLed.join("\n"));
-console.log(`${rows.length} rows, ${fixes.length} need fixing, ${customerLed.length} customer-led`);
+writeFileSync("migration/follow-ups.txt", followUps.join("\n"));
+console.log(
+  `${rows.length} rows, ${fixes.length} need fixing, ${customerLed.length} customer-led, ${followUps.length} follow-ups`,
+);
 ```
 
-Only clean rows reach the file. Report the three counts and show `needs-fixing.txt` to the user, then fix the inputs and rerun. A missing price mapping means Step 3 missed a legacy price or a variant. Rows in `customer-led.txt`, and any row the specialist reports as untransferable, move through the customer-led path instead. The file holds customer data, so share it only through the channel the specialist gives you.
+Only clean rows reach the file. Report the four counts and show `needs-fixing.txt` to the user, then fix the inputs and rerun. Rows in `follow-ups.txt` are in the file but import without a user ID, or without a license key because the order has more than one: neither holds up the billing import, so link them in the app from `subscription.imported` (Step 4) and the inventory. A missing price mapping means Step 3 missed a legacy price or a variant. Rows in `customer-led.txt`, and any row the specialist reports as untransferable, move through the customer-led path instead. The file holds customer data, so share it only through the channel the specialist gives you, and open it as text rather than in a spreadsheet: values go to Paddle's import service as written, so a name or city starting with `=`, `+`, `-`, or `@` isn't escaped.
 
 ## Cut over
 
-Follow the guide's order, and don't skip ahead:
+Follow the checklist's order, and don't skip ahead:
 
 1. Switch new sales to Paddle once the sandbox checks pass, the live catalog exists, and the live account has passed verification and domain approval (`onboarding` checks both).
 2. Take a fresh inventory and run Step 6 again on import day, so every next billing date is in the future.
@@ -567,25 +770,27 @@ Follow the guide's order, and don't skip ahead:
 
 ## Common pitfalls
 
-- **Mapping by variant when subscribers are on legacy prices.** The subscription item references a Price ID, and a variant can have more than one over its life. Map by Price ID and create a Paddle price for each legacy amount, or those rows fail on import.
+- **Mapping by variant when subscribers are on legacy prices.** The subscription item references a Price ID, and a variant can have more than one over its life. Map by Price ID and create a Paddle price, or a discount (Step 3), for each legacy amount, or those rows fail on import.
 - **Reading deprecated pricing fields on variants.** `price`, `is_subscription`, `interval`, and the trial fields on a variant are kept for compatibility; the Price object is current.
 - **Dropping customers in the `cancelled` grace period.** A Lemon Squeezy subscription with `cancelled: true` keeps running until `ends_at`. It isn't imported, so the app keeps honoring the stored `ends_at` after the Lemon Squeezy handlers go, and the customer re-subscribes through Paddle if they want to continue.
-- **Sorting subscribers by `payment_processor` alone.** `card_brand` is empty for subscriptions not paid by card, and that's the field the guide uses to tell the two groups apart. The specialist's transfer result is final either way.
+- **Treating the subscriber file as the final list.** `payment_processor` finds the PayPal rows, but the specialist's transfer result decides which card details moved, and rows it turns down go customer-led (Step 6).
 - **Provisioning from `checkout.completed`.** It's the replacement for `Checkout.Success` as a UX signal only. Grant access from `transaction.completed`, as `checkout-web` says.
-- **Re-granting on retries.** Lemon Squeezy retried a webhook three times; Paddle retries for far longer. The idempotency and ordering guards in `webhooks` are mandatory here.
-- **Canceling in Lemon Squeezy too early.** Nothing in this skill cancels there. Cancel only after the Paddle subscription is confirmed active, per the guide.
+- **Re-granting on retries.** Lemon Squeezy retries a failed webhook up to two more times, three attempts in all; Paddle retries for far longer. The idempotency and ordering guards in `webhooks` are mandatory here.
+- **Canceling in Lemon Squeezy too early.** Nothing in this skill cancels there. Cancel only after the Paddle subscription is confirmed active, per the checklist.
 - **Committing `migration/`.** It holds customer data and license keys. Only the replace-list and the ID maps under `src/config/` are committed.
 
 ## Verify the integration
 
 1. Run the whole Paddle integration in sandbox with `sandbox-testing`: a purchase for each mapped price, a trial, a plan change, a cancellation, a failed payment, a refund, and the portal links.
-2. Run a `subscription.imported` simulation against the endpoint (see `sandbox-testing`), with a custom payload whose `custom_data` carries the agreed keys, and confirm the row lands with the Lemon Squeezy ID columns filled.
+2. Run a `subscription.imported` simulation against the endpoint (see `sandbox-testing`), with a custom payload whose `custom_data` carries the agreed keys, and confirm the row lands with the Lemon Squeezy ID columns filled, and the key in `license_keys` when the custom data carries `licenseKey`.
 3. Open the customer-led checkout for a mapped variant with the Lemon Squeezy IDs in `customData`, complete it with a test card, and confirm the new row carries both sets of IDs.
 4. After the import, reconcile: for each row in the subscriber file, confirm a Paddle subscription exists with the expected price, quantity, and next billing date (`paddle.subscriptions.list({ status: ["active", "trialing", "paused", "past_due"] })`), and that the app's row has both IDs.
 
 ## Related docs
 
 - [Migrate from Lemon Squeezy to Paddle](https://developer.paddle.com/migrate/other-platforms/lemon-squeezy.md)
+- [Checklist for migrating from Lemon Squeezy](https://developer.paddle.com/migrate/other-platforms/lemon-squeezy/migration-checklist.md)
+- [Data and workflow mapping between Lemon Squeezy and Paddle](https://developer.paddle.com/migrate/other-platforms/lemon-squeezy/data-and-workflow-mapping.md)
 - [Paddle for digital products](https://developer.paddle.com/get-started/how-paddle-works/digital-products.md)
 - [Work with custom data](https://developer.paddle.com/build/transactions/custom-data.md)
 - [Provision access and handle subscription state](https://developer.paddle.com/build/subscriptions/provision-access-webhooks.md)
