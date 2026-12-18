@@ -180,7 +180,7 @@ Render it from the layout that only signed-in users see, like `app/(dashboard)/l
 
 paddle-ui is a shadcn registry. `shadcn add` copies each component's source into your app, so you import it from your own `components` folder, not a package.
 
-**If the app has no `components.json`,** run `npx shadcn@latest init` first. In an existing app that doesn't use Tailwind CSS, `init` rewrites the global CSS and can restyle the whole app. Ask the user before running it, and compare existing pages before and after.
+**If the app has no `components.json`,** run `npx shadcn@4.24.1 init` first. In an existing app that doesn't use Tailwind CSS, `init` rewrites the global CSS and can restyle the whole app. Ask the user before running it, and compare existing pages before and after.
 
 Add the `@paddle` registry to `components.json`:
 
@@ -195,7 +195,7 @@ Add the `@paddle` registry to `components.json`:
 Then add the components:
 
 ```bash
-npx shadcn@latest add @paddle/usage-balance-card @paddle/usage-notification
+npx shadcn@4.24.1 add @paddle/usage-balance-card @paddle/usage-notification
 ```
 
 This also adds `@paddle/usage-meter`, `@paddle/usage-helpers`, and the shadcn primitives they use, like `card`, `button`, and `progress`. Imports below use the default `components` alias, `@/components`. Change them if your `components.json` uses another alias.

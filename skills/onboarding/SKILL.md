@@ -165,7 +165,7 @@ p verifications list --verification-type onboarding
 
 ### With direct API requests
 
-Give the user these reads to run with their own key. The `jq` filter drops `endpoint_secret_key` so the signing secret doesn't end up in the terminal or the chat:
+Give the user these reads to run with their own key, replacing `YOUR_API_KEY` with it. The `jq` filter drops `endpoint_secret_key` so the signing secret doesn't end up in the terminal or the chat:
 
 ```bash
 BASE=https://sandbox-api.paddle.com # live: https://api.paddle.com
@@ -174,7 +174,7 @@ for path in / /account "/products?status=active&include=prices" \
   /settings/tax /settings/balance-currency /notification-settings \
   /checkout-domains "/verifications?verification_type=onboarding"; do
   echo "== $path"
-  curl -s "$BASE$path" -H "Authorization: Bearer $PADDLE_API_KEY" |
+  curl -s "$BASE$path" -H "Authorization: Bearer YOUR_API_KEY" |
     jq 'walk(if type == "object" then del(.endpoint_secret_key) else . end)'
 done
 ```

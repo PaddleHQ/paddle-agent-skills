@@ -86,7 +86,7 @@ You need:
 
 - A Paddle account in usage-based billing early access. Step 2 checks this.
 - An API key with these permissions: `usage_balance_unit.write`, `meter.write`, `price.write`, `usage_event.write`, and `usage_balance.read`. Each `write` permission includes `read`.
-- `@paddle/paddle-node-sdk` 3.11.0 or later. Earlier versions have no `paddle.usageEvents`, `paddle.usageBalances`, or `paddle.meters`. Install the latest version: `npm install @paddle/paddle-node-sdk@latest`.
+- `@paddle/paddle-node-sdk` 3.11.0 or later. Earlier versions have no `paddle.usageEvents`, `paddle.usageBalances`, or `paddle.meters`. To install a version that has them: `npm install @paddle/paddle-node-sdk@3.13.0`.
 
 ```bash
 NEXT_PUBLIC_PADDLE_ENV=sandbox             # or "production"

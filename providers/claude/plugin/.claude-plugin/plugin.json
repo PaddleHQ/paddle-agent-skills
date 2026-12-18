@@ -1,7 +1,9 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "paddle",
-  "description": "Paddle Billing skills and MCP servers for Claude Code.",
+  "displayName": "Paddle",
+  "version": "1.0.0",
+  "description": "Build Paddle Billing integrations: checkout, webhooks, subscriptions, pricing pages, usage-based billing, and account onboarding, with the Paddle docs and API MCP servers built in.",
   "author": {
     "name": "Paddle",
     "email": "team-dx@paddle.com",
@@ -10,6 +12,8 @@
   "homepage": "https://developer.paddle.com/get-started/ai/claude-code/",
   "repository": "https://github.com/PaddleHQ/paddle-agent-skills",
   "license": "Apache-2.0",
+  "privacyPolicyUrl": "https://www.paddle.com/legal/privacy",
+  "icon": ".claude-plugin/icon.png",
   "keywords": ["paddle", "billing", "payments", "subscriptions", "saas"],
   "userConfig": {
     "sandbox_api_key": {
