@@ -400,7 +400,7 @@ CREATE TABLE license_activations (
 );
 ```
 
-For customers who already hold a Lemon Squeezy key, decide with the user how they keep access: issue new keys after the import and tell customers, or import the existing key strings from the Step 2 inventory (`license-keys` returns the full `key`, `activation_limit`, `expires_at`, and `status`; `license-key-instances` the activations) against the Paddle customer and subscription IDs that `subscription.imported` delivers (Step 4). The cheaper route for the second option is to pass each key in the subscriber file's custom data as `licenseKey` (Step 6) and extend `saveLemonSqueezyIds` in Step 4 to insert it into `license_keys` on `subscription.imported`, with no `transaction_id` and the limit and expiry looked up in the inventory; the handler as written stores only the IDs. Paddle copies a subscription's custom data to its renewals, so the key then appears on every renewal transaction and webhook. Either way, the app must stop calling the Lemon Squeezy License API before cutover.
+For customers who already hold a Lemon Squeezy key, decide with the user how they keep access: issue new keys after the import and tell customers, or import the existing key strings from the Step 2 inventory (`license-keys` returns the full `key`, `activation_limit`, `expires_at`, and `status`; `license-key-instances` the activations) against the Paddle customer and subscription IDs that `subscription.imported` delivers (Step 4). The cheaper route for the second option is to pass each key in the subscriber file's custom data as `licenseKey` (Step 6) and extend `saveLemonSqueezyIds` in Step 4 to insert it into `license_keys` on `subscription.imported`, with no `transaction_id` and the limit and expiry looked up in the inventory; the handler as written stores only the IDs. An order with more than one key is listed in `follow-ups.txt` instead; load those from the inventory by the Lemon Squeezy IDs the event carries. Paddle copies a subscription's custom data to its renewals, so the key then appears on every renewal transaction and webhook. Either way, the app must stop calling the Lemon Squeezy License API before cutover.
 
 ## Step 6: Prepare the subscriber file
 
@@ -577,6 +577,7 @@ const csvCell = (v: unknown) => {
 const rows: Record<string, unknown>[] = [];
 const customerLed: string[] = [];
 const fixes: string[] = [];
+const followUps: string[] = [];
 
 for (const { id, attributes: s } of inventory.subscriptions) {
   if (s.test_mode) continue;
@@ -697,8 +698,6 @@ for (const { id, attributes: s } of inventory.subscriptions) {
     status === "trialing" &&
       !(price?.trial_interval_unit && price.trial_interval_quantity) &&
       "trialing, but the price has no trial settings",
-    !userId && `no user ID for ${s.user_email} in user-ids.json`,
-    licenseKeys.length > 1 && `${licenseKeys.length} license keys on order ${s.order_id}`,
     lapsed &&
       "renews_at passed more than 7 days ago: Lemon Squeezy isn't billing it, so leave it out",
     !lapsed &&
@@ -711,6 +710,13 @@ for (const { id, attributes: s } of inventory.subscriptions) {
     fixes.push(`${id} (${s.user_email}): ${problems.join("; ")}`);
     continue;
   }
+  // Neither gap should hold up the billing import; the app links these rows after it.
+  const gaps = [
+    !userId && `no user ID for ${s.user_email} in user-ids.json`,
+    licenseKeys.length > 1 &&
+      `${licenseKeys.length} license keys on order ${s.order_id}, none in the custom data`,
+  ].filter(Boolean);
+  if (gaps.length) followUps.push(`${id} (${s.user_email}): ${gaps.join("; ")}`);
   const row: Record<string, unknown> = {
     customer_email: s.user_email,
     customer_full_name: s.user_name,
@@ -748,10 +754,13 @@ const csv = [header.map(csvCell), ...rows.map((r) => header.map((h) => csvCell(r
 writeFileSync("migration/subscribers.csv", csv);
 writeFileSync("migration/needs-fixing.txt", fixes.join("\n"));
 writeFileSync("migration/customer-led.txt", customerLed.join("\n"));
-console.log(`${rows.length} rows, ${fixes.length} need fixing, ${customerLed.length} customer-led`);
+writeFileSync("migration/follow-ups.txt", followUps.join("\n"));
+console.log(
+  `${rows.length} rows, ${fixes.length} need fixing, ${customerLed.length} customer-led, ${followUps.length} follow-ups`,
+);
 ```
 
-Only clean rows reach the file. Report the three counts and show `needs-fixing.txt` to the user, then fix the inputs and rerun. A missing price mapping means Step 3 missed a legacy price or a variant. Rows in `customer-led.txt`, and any row the specialist reports as untransferable, move through the customer-led path instead. The file holds customer data, so share it only through the channel the specialist gives you.
+Only clean rows reach the file. Report the four counts and show `needs-fixing.txt` to the user, then fix the inputs and rerun. Rows in `follow-ups.txt` are in the file but import without a user ID, or without a license key because the order has more than one: neither holds up the billing import, so link them in the app from `subscription.imported` (Step 4) and the inventory. A missing price mapping means Step 3 missed a legacy price or a variant. Rows in `customer-led.txt`, and any row the specialist reports as untransferable, move through the customer-led path instead. The file holds customer data, so share it only through the channel the specialist gives you.
 
 ## Cut over
 
