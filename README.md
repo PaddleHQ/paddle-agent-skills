@@ -29,18 +29,24 @@ Each skill lives in its own directory under [`skills/`](skills) and ships with a
 
 ## Install as a Claude Code plugin
 
-The Paddle plugin is listed in Anthropic's community plugin marketplace. Inside [Claude Code](https://claude.com/claude-code), run:
+The Paddle plugin is listed in Paddle's plugin marketplace, which lives in this repo. Inside [Claude Code](https://claude.com/claude-code), run:
 
 ```text
-/plugin marketplace add anthropics/claude-plugins-community
-/plugin install paddle@claude-community
+/plugin marketplace add PaddleHQ/paddle-agent-skills
+/plugin install paddle@paddle-agent-skills
 ```
 
 Then ask Claude something Paddle-shaped, like "help me verify a Paddle webhook in Next.js," and the relevant skill is selected automatically.
 
-When you enable the plugin, Claude Code prompts for your Paddle sandbox API key and stores it securely in your keychain — no shell environment variables needed. The live MCP server authorizes with OAuth in your browser, so it needs no key. (Requires Claude Code v2.1.119 or later.)
+The sandbox MCP server needs your Paddle sandbox API key ([how to get one](#sandbox-set-an-api-key)). After installing, run this command and paste your key when prompted:
 
-To update later, run `/plugin marketplace update claude-community`.
+```text
+/plugin configure paddle@paddle-agent-skills
+```
+
+Claude Code stores the key in its credential store (the macOS Keychain, or `~/.claude/.credentials.json` on Linux and Windows), so no shell environment variables are needed. The live MCP server authorizes with OAuth in your browser, so it needs no key.
+
+To update later, run `/plugin marketplace update paddle-agent-skills`.
 
 ## Install as a Codex plugin
 
@@ -94,7 +100,7 @@ You only need the environments you use. The skills default to sandbox unless you
 
 How you supply it depends on the tool:
 
-- **Claude Code** — prompts you for the key when you enable the plugin and stores it in your OS keychain. No shell setup. (See [Install as a Claude Code plugin](#install-as-a-claude-code-plugin).)
+- **Claude Code** — run `/plugin configure paddle@paddle-agent-skills` and paste the key. Claude Code stores it in its credential store (the macOS Keychain, or `~/.claude/.credentials.json` on Linux and Windows). No shell setup. (See [Install as a Claude Code plugin](#install-as-a-claude-code-plugin).)
 - **Codex** and **Gemini CLI** — read the key from the process environment of whatever launches your editor. Set it in your shell profile:
 
   ```sh
