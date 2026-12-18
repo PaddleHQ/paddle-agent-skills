@@ -30,14 +30,14 @@ Read this first. These facts change how you build the integration.
   - `paddle.usageEvents.create()` to send usage, and `generateEventKey()` or `deterministicEventKey()` to create event keys.
   - `paddle.usageBalances.list()` and `.get()` to read a customer's balances.
   - `paddle.meters` and `paddle.usageBalanceUnits` to list and get your setup.
-- **The SDK doesn't cover everything yet.** It can't create or update meters or usage balance units. Its price types don't include `allowances`, so TypeScript rejects the field on `paddle.prices.create()` and the SDK's `Price` objects leave it out of responses. `usage_balance.depleted` isn't in its `EventName` enum either. Use the small `fetch` helper in Step 1 for one-time setup and for reading allowances, and handle the webhook as shown in Step 7.
+- **The SDK doesn't cover everything yet.** It can't create or update meters or usage balance units, or list usage balance grants. Its price types don't include `allowances`, so TypeScript rejects the field on `paddle.prices.create()` and the SDK's `Price` objects leave it out of responses. `usage_balance.depleted` isn't in its `EventName` enum either. Use the small `fetch` helper in Step 1 for one-time setup and for reading allowances, and handle the webhook as shown in Step 7.
 - **Paddle never blocks usage during early access (beta).** When a balance runs out, Paddle keeps recording usage as overage and doesn't bill for it. Your app decides what customers can do.
 
 ## How usage-based billing works
 
 1. **Usage balance units** (`ubu_`) are what customers hold a balance of, like API calls or credits.
 2. **Meters** (`mtr_`) turn usage into drawdown. Each meter links an `action`, like `api_call`, to one usage balance unit, at a `rate`. A usage event draws down `quantity × rate` from the customer's balance of that unit. Several meters can draw down the same unit, for example `chat_message` at `"1"` and `report_export` at `"25"` from one "Credits" unit.
-3. **Allowances** on recurring prices grant an amount of a unit each billing period, multiplied by the item quantity.
+3. **Allowances** on recurring prices grant an amount of a unit each billing period, multiplied by the item quantity. Each period's allowance is a separate **grant** (`ucb_`), with its own `expires_at`.
 4. **Usage balances** (`ubl_`) hold what a customer has used and has left. Paddle creates one for each customer and unit in the background when a subscription with an allowance activates. They belong to the customer, not the subscription: allowances from several subscriptions for the same unit combine into one balance.
 5. **Usage events** report usage. Paddle accepts them straight away and draws down balances shortly after.
 
@@ -45,8 +45,8 @@ Across a billing period:
 
 - **`remaining` counts down to `"0"`** and never goes negative. After that, usage is recorded as `overage`, which Paddle doesn't bill during early access (beta).
 - **`used` doesn't include overage**, so the allowance is `used.total` + `remaining.total`. The `subscription` amount in each breakdown always equals `total` during early access (beta), so don't build UI around the split.
-- **At renewal**, unused usage expires, Paddle grants the full allowance again, and clears overage. Unused usage doesn't roll over.
-- **`usage_balance.depleted` occurs when usage draws `remaining` to `"0"`.** There's no event when usage is replenished.
+- **At renewal**, Paddle grants the full allowance again and clears overage. Unused allowance expires, unless the allowance has a `grant.rollover`: then it lasts until the end of its billing period plus the rollover.
+- **Paddle draws down the grant that expires soonest first**, so rolled-over allowance goes before the current period's.
 
 ## Decide with the user first
 
@@ -60,21 +60,10 @@ Confirm these before writing code. Do not guess:
 
 ## What your app stores
 
-- **Config**: usage balance unit IDs, meter actions, and the price IDs for plans with allowances.
+- **Config** in `utils/paddle/usage-config.ts`: for each metered feature, its usage balance unit ID (from Step 3), meter `action`, and `rate`, plus the price IDs for plans with allowances.
 - **Paddle customer ID for each user**, from `subscription-sync`.
 - **A usage event outbox**, so usage is never lost or double-counted (Step 5).
 - **A cached balance** for each customer and unit, in a table keyed on both or a store like Redis, so you don't call Paddle on every request (Step 6).
-
-```ts
-// utils/paddle/usage-config.ts
-export const USAGE = {
-  apiCalls: {
-    usageBalanceUnitId: "ubu_...", // from Step 3
-    action: "api_call",
-    rate: 1, // matches the meter's rate
-  },
-} as const;
-```
 
 ```sql
 CREATE TABLE usage_events (
@@ -109,46 +98,17 @@ Run the one-off scripts in this skill with `node --env-file=.env.local --import 
 
 ## Step 1: Set up the SDK and an API helper
 
-Use the `getPaddleInstance()` helper from the `webhooks` skill for SDK calls. It reads `PADDLE_API_KEY` and `NEXT_PUBLIC_PADDLE_ENV`, so sandbox keys go to the sandbox API:
+For SDK calls, use the `getPaddleInstance()` helper from the `webhooks` skill, in `utils/paddle/get-paddle-instance.ts`. It reads `PADDLE_API_KEY` and `NEXT_PUBLIC_PADDLE_ENV`, so sandbox keys go to the sandbox API.
+
+The SDK can't create usage balance units, meters, or prices with allowances, read allowances back, or list grants. For those calls only, add a small `fetch` helper. Sandbox and live use different base URLs, and a sandbox key only works against the sandbox API.
 
 ```ts
-// utils/paddle/get-paddle-instance.ts
-import { Environment, LogLevel, Paddle, type PaddleOptions } from "@paddle/paddle-node-sdk";
-
-export function getPaddleInstance() {
-  const options: PaddleOptions = {
-    environment: (process.env.NEXT_PUBLIC_PADDLE_ENV as Environment) ?? Environment.sandbox,
-    logLevel: LogLevel.error,
-  };
-  if (!process.env.PADDLE_API_KEY) {
-    throw new Error("PADDLE_API_KEY is not set");
-  }
-  return new Paddle(process.env.PADDLE_API_KEY, options);
-}
-```
-
-The SDK can't create usage balance units, meters, or prices with allowances, or read allowances back. For those calls only, add a small `fetch` helper. Sandbox and live use different base URLs, and a sandbox key only works against the sandbox API.
-
-```ts
-// utils/paddle/api.ts
-// Server-side only. Never import this from a client component.
-// Only for calls the SDK doesn't support yet: setup, and reading price allowances.
+// utils/paddle/api.ts: server-side only, for calls the SDK doesn't support yet.
 
 const BASE_URL =
   process.env.NEXT_PUBLIC_PADDLE_ENV === "production"
     ? "https://api.paddle.com"
     : "https://sandbox-api.paddle.com";
-
-export class PaddleApiError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-    message: string,
-    public requestId?: string,
-  ) {
-    super(message);
-  }
-}
 
 export async function paddleApi<T>(
   path: string,
@@ -166,12 +126,8 @@ export async function paddleApi<T>(
 
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new PaddleApiError(
-      response.status,
-      json?.error?.code ?? "unknown",
-      json?.error?.detail ?? response.statusText,
-      json?.meta?.request_id,
-    );
+    const { code = "unknown", detail = response.statusText } = json?.error ?? {};
+    throw new Error(`${response.status} ${code}: ${detail} (request ${json?.meta?.request_id})`);
   }
   return json as T;
 }
@@ -186,12 +142,7 @@ Before building anything, list meters. The usage-based billing API key permissio
 import { ApiError } from "@paddle/paddle-node-sdk";
 import { getPaddleInstance } from "@/utils/paddle/get-paddle-instance";
 
-const AUTH_ERRORS = [
-  "invalid_token",
-  "authentication_missing",
-  "authentication_malformed",
-  "expired_token",
-];
+const AUTH_ERROR = /^(invalid_token|expired_token|authentication_)/;
 
 async function main() {
   try {
@@ -201,12 +152,8 @@ async function main() {
     if (!(error instanceof ApiError)) throw error;
 
     if (error.code === "forbidden") {
-      console.log(
-        "Missing usage-based billing permissions. Add them to the key in Paddle > My account > Settings > " +
-          "Authentication. If they aren't listed, apply for early access at " +
-          "https://developer.paddle.com/build/usage-based-billing",
-      );
-    } else if (AUTH_ERRORS.includes(error.code)) {
+      console.log("The API key is missing usage-based billing permissions.");
+    } else if (AUTH_ERROR.test(error.code)) {
       console.log("Invalid API key, or it doesn't match NEXT_PUBLIC_PADDLE_ENV.");
     } else {
       throw error;
@@ -220,7 +167,7 @@ main().catch((error) => {
 });
 ```
 
-If the account isn't in early access, tell the user to apply using the tutorial, and stop there. If `paddle.meters` is `undefined`, the SDK is older than 3.11.0, so upgrade it.
+Add missing permissions to the key in Paddle > My account > Settings > Authentication. If they aren't listed, the account isn't in early access: tell the user to apply using the tutorial, and stop there. If `paddle.meters` is `undefined`, the SDK is older than 3.11.0, so upgrade it.
 
 ## Step 3: Create a unit, meter, and price
 
@@ -249,7 +196,6 @@ async function main() {
     },
   });
 
-  // Prices with allowances can't have a trial_period.
   const price = await paddleApi<{ data: { id: string; allowances: unknown[] } }>("/prices", {
     method: "POST",
     body: {
@@ -263,12 +209,7 @@ async function main() {
   });
 
   // Save the IDs in utils/paddle/usage-config.ts, and check allowances isn't empty.
-  console.log({
-    usageBalanceUnitId: unit.data.id,
-    meterId: meter.data.id,
-    priceId: price.data.id,
-    allowances: price.data.allowances,
-  });
+  console.log(unit.data.id, meter.data.id, price.data.id, price.data.allowances);
 }
 
 main().catch((error) => {
@@ -280,7 +221,8 @@ main().catch((error) => {
 - **`action`** must match `^[a-z][a-z0-9_]*$` and be 2–64 characters. `rate` is a decimal string greater than zero, and `aggregation` defaults to `sum`, the only option during early access (beta).
 - **Meters are hard to change.** You can't change `usage_balance_unit_id` or `aggregation`, and two meters can't share the same `action` and unit (`meter_action_usage_balance_unit_duplicate`), even if one is archived. There's no delete: archive with `PATCH` and `status: "archived"`, though archived meters still draw down usage balances.
 - **Changing `rate` or `action` only affects new usage.** Paddle doesn't recalculate usage it already recorded. After you change `action`, events sent with the old action no longer draw down this meter's unit, so update `usage-config.ts` at the same time.
-- **Allowances need a recurring price without a trial** (`price_allowance_not_allowed_for_trial_price`, `price_allowance_not_allowed_for_one_off_price`). A price can have up to 20, one for each unit, and Paddle multiplies each by the item quantity. An `amount` of `"0"` gives an empty balance, so all usage is recorded as overage.
+- **Allowances can't be on a price with a trial** (`price_allowance_not_allowed_for_trial_price`). A price can have up to 20, one for each unit, and Paddle multiplies each by the item quantity. An `amount` of `"0"` gives an empty balance, so all usage is recorded as overage.
+- **To keep unused allowance after renewal**, add `grant: { rollover: { interval: "month", frequency: 2 } }` to the allowance. The billing cycle plus the rollover can be up to 3 years (`price_allowance_lifetime_greater_than_maximum`). Prices that grant the same unit on one subscription need the same rollover.
 - **`PATCH /prices/{price_id}` replaces `allowances` in full**, so send every allowance you want to keep. A price without allowances never creates a usage balance.
 
 ## Step 4: Confirm the usage balance after checkout
@@ -292,34 +234,45 @@ These prices can't have trials, so `subscription.created` arrives with `status: 
 ```ts
 // utils/paddle/usage.ts
 import { ApiError, type UsageBalance } from "@paddle/paddle-node-sdk";
+import { paddleApi } from "@/utils/paddle/api";
 import { getPaddleInstance } from "@/utils/paddle/get-paddle-instance";
 
-// Returns null if the customer has no usage balance for this unit. One page is enough:
-// customers have one usage balance for each unit.
-export async function getUsageBalance(
-  customerId: string,
-  usageBalanceUnitId: string,
-): Promise<UsageBalance | null> {
-  const usageBalances = await getPaddleInstance()
+// Returns null if there's no usage balance for this unit. Customers have one for each unit.
+export async function getUsageBalance(customerId: string, unitId: string) {
+  const balances = await getPaddleInstance()
     .usageBalances.list(customerId, { perPage: 200 })
     .next();
-  return usageBalances.find((b) => b.usageBalanceUnitId === usageBalanceUnitId) ?? null;
+  return balances.find((b: UsageBalance) => b.usageBalanceUnitId === unitId) ?? null;
+}
+
+export type UsageBalanceGrant = {
+  amount: { granted: string; used: string; remaining: string };
+  expires_at: string | null; // when what's left of this grant expires
+};
+
+// The SDK can't list grants yet, so this uses the API helper. Fields are snake_case.
+export async function getGrants(customerId: string, usageBalanceId: string, sourceId: string) {
+  const result = await paddleApi<{ data: UsageBalanceGrant[] }>(
+    `/customers/${customerId}/usage-balances/${usageBalanceId}/grants?source_id=${sourceId}`,
+  );
+  return result.data;
 }
 
 // Run from a queued job after subscription.created. Retries with backoff.
-export async function confirmUsageBalance(customerId: string, usageBalanceUnitId: string) {
+export async function confirmUsageBalance(customerId: string, unitId: string, subId: string) {
   for (let attempt = 0; attempt < 5; attempt++) {
-    const usageBalance = await getUsageBalance(customerId, usageBalanceUnitId);
-    if (usageBalance) return usageBalance;
+    const usageBalance = await getUsageBalance(customerId, unitId);
+    const grants = usageBalance ? await getGrants(customerId, usageBalance.id, subId) : [];
+    if (usageBalance && grants.length > 0) return { usageBalance, grants };
     await new Promise((resolve) => setTimeout(resolve, 2 ** attempt * 1000));
   }
-  throw new Error(`No usage balance for ${customerId} and ${usageBalanceUnitId}`);
+  throw new Error(`No grant from ${subId} for ${customerId} and ${unitId}`);
 }
 ```
 
 The SDK returns camelCase fields, like `usageBalanceUnitId` and `balance.overage.startedAt`. Amounts are decimal strings, like the API.
 
-For a customer's first subscription with this unit, `remaining.total` should equal the allowance `amount` multiplied by the item quantity, and `used.total` should be `"0"`. If the balance never appears:
+The customer might already have a balance for this unit from another subscription, so the job checks for a grant from this subscription, not just the balance. The grant should have `amount.granted` equal to the allowance `amount` multiplied by the item quantity. Its `period.ends_at` is when the allowance renews, and its `expires_at` is when what's left expires, including any rollover. Added together, `amount.remaining` across a balance's grants equals `remaining.total`, and grants don't include overage. If the grant never appears:
 
 - **The price has no allowances.** Get it with `GET /prices/{price_id}` and check `allowances` isn't empty.
 - **You're looking up the wrong customer or account.** Balances belong to the subscription's Paddle customer, in the same sandbox or live account.
@@ -335,20 +288,7 @@ Don't call Paddle in the middle of the customer's request. Instead:
 
 Next.js `after()` on its own isn't durable: if the process stops, the usage is lost. Use it to trigger the worker sooner, not instead of the outbox.
 
-Create event keys with the SDK. Use `deterministicEventKey()` when the usage has an ID in your system, like a request or job ID. The same parts always give the same key, so a duplicate insert of the same usage hits the outbox's primary key instead of counting twice. Otherwise, use `generateEventKey()`:
-
-```ts
-const paddle = getPaddleInstance();
-
-// From an ID you already have. The parts must be unique to this usage.
-const eventKey = await paddle.usageEvents.deterministicEventKey("api_call", requestId);
-
-// Or a random, time-sortable key.
-const randomEventKey = paddle.usageEvents.generateEventKey({ prefix: "api_call" });
-
-// INSERT INTO usage_events (event_key, customer_id, action, quantity, occurred_at)
-// VALUES ($1, $2, 'api_call', '1', $3) ON CONFLICT (event_key) DO NOTHING
-```
+Create event keys with the SDK. When the usage has an ID in your system, like a request or job ID, use `await paddle.usageEvents.deterministicEventKey("api_call", requestId)`. The same parts always give the same key, so inserting the row with `ON CONFLICT (event_key) DO NOTHING` stops the same usage counting twice. Otherwise, use `paddle.usageEvents.generateEventKey({ prefix: "api_call" })` for a random, time-sortable key.
 
 ```ts
 // utils/paddle/usage.ts (continued)
@@ -364,8 +304,7 @@ export type SendResult = {
   sent: string[]; // event keys Paddle accepted
   retry: string[]; // leave pending and send again unchanged
   failed: Array<{ eventKey: string; code: string; message?: string }>; // for review
-  // Set when the worker should stop this run: rate limited, or a key or permission problem.
-  stop?: { code: string; retryAfterSeconds: number };
+  stop?: { code: string; retryAfterSeconds: number }; // rate limited, or a key problem
 };
 
 export const MAX_BATCH_SIZE = 100;
@@ -380,14 +319,12 @@ export async function sendUsageEvents(rows: UsageEventRow[]): Promise<SendResult
 
   const batch: UsageEventRow[] = [];
   for (const row of rows.slice(0, MAX_BATCH_SIZE)) {
-    // Quantities must be greater than zero, with up to 9 decimal places and no leading zeros.
-    // Don't build them with String(number): 0.1 + 0.2 becomes "0.30000000000000004", which
-    // Paddle rejects.
+    // Must be > 0, with up to 9 decimal places and no leading zeros. Don't use String(number):
+    // 0.1 + 0.2 becomes "0.30000000000000004", which Paddle rejects.
     if (!QUANTITY.test(row.quantity) || Number(row.quantity) <= 0) {
       result.failed.push({ eventKey: row.eventKey, code: "invalid_quantity" });
     } else if (Date.now() - Date.parse(row.occurredAt) > MAX_AGE_MS) {
-      // One bad event rejects the whole batch, so remove events Paddle can't accept.
-      // If an earlier attempt was accepted, it still counts.
+      // One event Paddle can't accept rejects the whole batch. Earlier accepted attempts count.
       result.failed.push({ eventKey: row.eventKey, code: "occurred_at_too_old" });
     } else {
       batch.push(row);
@@ -401,8 +338,9 @@ export async function sendUsageEvents(rows: UsageEventRow[]): Promise<SendResult
     result.sent = keys;
     return result;
   } catch (error) {
-    // Network errors, timeouts, and non-JSON responses: some events may have been recorded.
-    if (!(error instanceof ApiError)) {
+    // Network errors, timeouts, non-JSON responses, and 5xx: some events may have been
+    // recorded. Resending unchanged is safe.
+    if (!(error instanceof ApiError) || error.type === "api_error") {
       result.retry = keys;
       return result;
     }
@@ -410,12 +348,6 @@ export async function sendUsageEvents(rows: UsageEventRow[]): Promise<SendResult
     if (error.code === "too_many_requests") {
       result.retry = keys;
       result.stop = { code: error.code, retryAfterSeconds: error.retryAfter ?? 60 };
-      return result;
-    }
-
-    // 5xx: some events may have been recorded. Resending unchanged is safe.
-    if (error.type === "api_error") {
-      result.retry = keys;
       return result;
     }
 
@@ -429,10 +361,7 @@ export async function sendUsageEvents(rows: UsageEventRow[]): Promise<SendResult
       }
       if (bad.size === 0) {
         // Not tied to one event, so the batch itself is wrong. Don't resend it as-is.
-        result.failed = [
-          ...result.failed,
-          ...keys.map((eventKey) => ({ eventKey, code: error.code, message: error.detail })),
-        ];
+        result.failed.push(...keys.map((eventKey) => ({ eventKey, code: error.code })));
         return result;
       }
       batch.forEach((row, index) => {
@@ -465,11 +394,9 @@ Read the balance from your cache, and refresh it from Paddle when it's stale:
 
 ```ts
 // utils/paddle/usage.ts (continued)
+type CachedBalance = { remaining: number | null; fetchedAt: number };
 export interface BalanceCache {
-  get(
-    customerId: string,
-    unitId: string,
-  ): Promise<{ remaining: number | null; fetchedAt: number } | null>;
+  get(customerId: string, unitId: string): Promise<CachedBalance | null>;
   set(customerId: string, unitId: string, remaining: number | null): Promise<void>;
   decrement(customerId: string, unitId: string, amount: number): Promise<void>;
 }
@@ -490,7 +417,7 @@ export async function getRemaining(cache: BalanceCache, customerId: string, unit
 
 - **Before the metered action**, call `getRemaining()`. `null` means the customer isn't subscribed to a plan with this unit. `0` or less means they've used their allowance, so do what you agreed with the user.
 - **When you write an outbox row**, call `cache.decrement()` with `quantity × rate`, so the cache stays close between refreshes. If an action has meters for more than one unit, decrement each unit's balance.
-- **Refresh the cache** when it's older than the TTL, when `usage_balance.depleted` arrives, and after a subscription renews or changes.
+- **Refresh the cache** when it's older than the TTL, when `usage_balance.depleted` arrives, after a subscription renews or changes, and when a grant's `expires_at` passes.
 - **To show usage**, the allowance is `used.total` + `remaining.total`. Show `overage.total` separately. To show balances to customers in React, use the `usage-based-billing-ui` skill instead of building it yourself.
 
 ## Step 7: Handle `usage_balance.depleted`
@@ -504,17 +431,10 @@ The SDK's `EventName` enum doesn't include this event, even in versions with usa
 import { type EventEntity, EventName } from "@paddle/paddle-node-sdk";
 
 export async function processEvent(event: EventEntity) {
-  // Not in the SDK's EventName enum yet, so compare the string.
   const eventType: string = event.eventType;
   if (eventType === "usage_balance.depleted") {
-    const data = event.data as unknown as {
-      id: string;
-      customerId: string;
-      usageBalanceUnitId: string;
-      balance: { remaining: { total: string } };
-    };
-    // No subscription ID in the payload: match on the customer and unit.
-    // Keep this fast: update the cache and queue anything heavier.
+    const data = event.data as unknown as { customerId: string; usageBalanceUnitId: string };
+    // No subscription ID in the payload. Keep this fast: update the cache, queue the rest.
     await markBalanceDepleted(data.customerId, data.usageBalanceUnitId); // your function
     return;
   }
@@ -527,7 +447,7 @@ export async function processEvent(event: EventEntity) {
 }
 ```
 
-- **It doesn't occur when usage expires** at the end of a billing period.
+- **It doesn't occur when unused allowance expires**, at the end of a billing period or a rollover.
 - **It can occur again** after a renewal or plan change grants more usage and the customer runs out again. Dedupe on `event.eventId`.
 - **There's no "replenished" event.** When `subscription.updated` arrives for a renewal or plan change, queue a job to refresh the cached balance. Paddle grants the new allowance in the background too.
 
@@ -535,12 +455,13 @@ export async function processEvent(event: EventEntity) {
 
 | When                            | What happens to the usage balance                                                                                                             |
 | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Subscription renews             | Unused usage expires. Paddle grants the full allowance for the new period and clears overage.                                                 |
+| Subscription renews             | Paddle grants the full allowance for the new period and clears overage. Unused allowance expires, unless it has a rollover.                   |
 | Customer upgrades or downgrades | The old allowance expires and the new price's full allowance is granted straight away, with no proration. Overage carries over until renewal. |
 | Quantity changes                | Paddle grants the allowance again for the new quantity.                                                                                       |
-| Subscription is canceled        | When the cancellation takes effect, that subscription's unused usage expires. Further usage is recorded as overage.                           |
+| Subscription is canceled        | When the cancellation takes effect, that subscription's unused allowance expires. Further usage is recorded as overage.                       |
 | Subscription is paused          | The balance doesn't change, and Paddle still records usage.                                                                                   |
 | Subscription resumes            | Resuming with a new billing period grants the full allowance. Continuing the existing period doesn't change the balance.                      |
+| Rolled-over allowance           | Keeps its expiry date through renewals and plan changes. Expires early when the item is removed or the subscription is canceled.              |
 | Customer gets a refund          | The balance doesn't change.                                                                                                                   |
 
 **This overrides `subscription-update`'s proration defaults.** Before choosing `prorationBillingMode`, check whether any item's price has `allowances` (get it with this skill's API helper, since the SDK leaves the field out). If it does, prorated modes are rejected (`subscription_prorated_billing_not_allowed_for_allowance`):
@@ -550,21 +471,18 @@ export async function processEvent(event: EventEntity) {
 
 ## Early access (beta) limitations
 
-Not available during early access (beta), so don't build for them: trials, one-time prices, or manually-collected subscriptions with allowances; top-ups; overage billing; rollover or custom expiry; webhooks for other thresholds, like 80% used; and usage reports. To warn customers before they run out, compare `remaining.total` with the allowance in your app.
+Not available during early access (beta), so don't build for them: trials or manually-collected subscriptions with allowances; overage billing; custom grant cycles or durations on recurring prices (use a rollover instead); webhooks for other thresholds, like 80% used; and usage reports. To warn customers before they run out, compare `remaining.total` with the allowance in your app. Top-ups, one-time prices with an allowance that customers buy for more usage, are turned on per account and aren't covered here. See "Offer top-ups" in the tutorial.
 
 ## Common pitfalls
 
 - **A typo in `action`.** Paddle accepts events for actions that don't match a meter, but they don't draw down any balance, and there's no error. Keep actions in `usage-config.ts`, and check them against `paddle.meters.list()`.
 - **Regenerating `occurred_at` or `event_key` on retry.** Paddle counts the retry as new usage, so the same usage draws down the balance twice. Don't do it to get a too-old event accepted either. Generate the key once, when you write the outbox row, not when you send it.
-- **Treating `create()` resolving as "balance updated."** It means Paddle accepted the batch. The drawdown happens shortly after.
-- **Retrying the whole batch after a `400`.** Paddle rejects it again. Fail the events named in `errors[].field` and resend the rest.
-- **Reading allowances through the SDK.** The SDK's `Price` objects don't include `allowances`, so a correct price looks like it has none. Use the API helper.
 
 ## Verify the integration
 
 1. Run the access check from Step 2 and confirm listing meters succeeds.
 2. In a sandbox account, create a unit, a meter, and a price with an allowance of `"3"`, so it's quick to use up. Complete a checkout with a test card (see `sandbox-testing`).
-3. Confirm the job from Step 4 finds the usage balance, with `remaining.total` of `"3"` and `used.total` of `"0"`.
+3. Confirm the job from Step 4 finds a grant from the subscription, with `amount.granted` of `"3"`, and the balance has `remaining.total` of `"3"`.
 4. Record one event with `quantity: "1"`. After a few seconds, confirm `remaining.total` is `"2"`.
 5. Send the same row again, with the same `event_key` and `occurred_at`. Confirm `remaining.total` doesn't change.
 6. Record two more events. Confirm `usage_balance.depleted` arrives at your webhook endpoint and your app applies what you agreed for zero.
@@ -578,7 +496,4 @@ Not available during early access (beta), so don't build for them: trials, one-t
 - [`usage_balance.depleted`](https://developer.paddle.com/webhooks/usage-balances/usage-balance-depleted) — webhook reference.
 - [Paddle Node SDK](https://github.com/PaddleHQ/paddle-node-sdk) — `usageEvents`, `usageBalances`, `meters`, and `usageBalanceUnits` resources, from v3.11.0.
 - `usage-based-billing-ui` skill — balances and usage notifications in the browser.
-- [API key permissions](https://developer.paddle.com/api-reference/about/permissions.md)
-- [Rate limiting](https://developer.paddle.com/api-reference/about/rate-limiting.md)
-- [Signature verification](https://developer.paddle.com/webhooks/about/signature-verification.md)
-- [Notification destinations](https://developer.paddle.com/webhooks/about/notification-destinations.md)
+- [API key permissions](https://developer.paddle.com/api-reference/about/permissions.md), [Rate limiting](https://developer.paddle.com/api-reference/about/rate-limiting.md), [Signature verification](https://developer.paddle.com/webhooks/about/signature-verification.md), and [Notification destinations](https://developer.paddle.com/webhooks/about/notification-destinations.md)
