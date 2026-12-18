@@ -215,7 +215,7 @@ seed().catch((e) => {
 });
 ```
 
-Run it: `npx tsx scripts/seed-paddle-catalog.ts`.
+Run it: `npx tsx@4.23.16 scripts/seed-paddle-catalog.ts`.
 
 **One-time price** (lifetime license, etc.) — drop `billingCycle` and `trialPeriod`:
 
