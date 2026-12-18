@@ -52,3 +52,22 @@ Each skill has **two names** that intentionally differ:
 When we mirror to developer.paddle.com, each skill is published under its `paddle-` prefixed name, e.g. `/.well-known/skills/paddle-checkout-web/SKILL.md`, and listed by its frontmatter `name`.
 
 When adding a new skill, follow the same pattern: `skills/<name>/SKILL.md` for the folder, `name: paddle-<name>` in the frontmatter. Then run `pnpm run sync-skills` to mirror it into each provider folder.
+
+## Versioning and releases
+
+Every plugin shares one version number, set in four manifests:
+
+- [`providers/claude/plugin/.claude-plugin/plugin.json`](providers/claude/plugin/.claude-plugin/plugin.json)
+- [`providers/codex/plugin/.codex-plugin/plugin.json`](providers/codex/plugin/.codex-plugin/plugin.json)
+- [`providers/cursor/plugin/.cursor-plugin/plugin.json`](providers/cursor/plugin/.cursor-plugin/plugin.json)
+- [`gemini-extension.json`](gemini-extension.json)
+
+Raise the version in all four, following [semver](https://semver.org), in any pull request that changes a skill, an MCP config, or a plugin README. Agent tools use the version to tell when a plugin has changed: Claude Code, for example, keeps people on the version they installed until the number changes, so without a bump they don't get the update.
+
+Before you merge, check the Claude Code plugin still validates:
+
+```sh
+claude plugin validate --profile directory --strict providers/claude/plugin
+```
+
+The Claude Code plugin folder has its own [`README.md`](providers/claude/plugin/README.md), which the Claude plugin directory shows as the listing description, and an `icon.png` for the listing. Keep the README's list of skills and MCP servers in step with the plugin, and describe there anything new the plugin connects to or sends data to.

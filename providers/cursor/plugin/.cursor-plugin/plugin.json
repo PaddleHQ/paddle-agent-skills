@@ -1,5 +1,6 @@
 {
   "name": "paddle",
+  "version": "1.0.0",
   "description": "Paddle Billing skills and MCP servers for Cursor.",
   "author": {
     "name": "Paddle",

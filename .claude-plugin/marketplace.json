@@ -9,7 +9,7 @@
     {
       "name": "paddle",
       "source": "./providers/claude/plugin/",
-      "description": "Paddle Billing skills and MCP servers for Claude Code."
+      "description": "Build Paddle Billing integrations: checkout, webhooks, subscriptions, pricing pages, usage-based billing, and account onboarding, with the Paddle docs and API MCP servers built in."
     }
   ]
 }
