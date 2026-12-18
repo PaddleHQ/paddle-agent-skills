@@ -24,7 +24,7 @@ Pair with:
 ## Read this first
 
 - **Deadline.** Lemon Squeezy stops processing transactions, including renewals, on March 31, 2027. Step 2 reads the Lemon Squeezy API, so run it, and export anything else the user needs, before then. Step 1 works on the codebase alone, and Step 6 works from Step 2's output.
-- **What this skill can't do.** It never moves saved payment details. Paddle-assisted migration is for eligible stores: the user requests it, and a migration specialist confirms eligibility and arranges the transfer of card details, as the checklist describes. Subscriptions paid through PayPal can't have their payment details transferred, and neither can rows the specialist turns down. Subscriptions on India-issued cards import, but their renewals are declined, because Indian issuers require an e-mandate that Paddle doesn't support for cards. All of those customers complete a new Paddle checkout, then the user cancels their Lemon Squeezy subscription.
+- **What this skill can't do.** It never moves saved payment details. Paddle-assisted migration is for eligible stores: the user requests it, and a migration specialist confirms eligibility and arranges the transfer of card details, as the checklist describes. Subscriptions paid through PayPal can't have their payment details transferred, and neither can rows the specialist turns down. Renewals on India-issued cards are declined after import. All of those customers complete a new Paddle checkout, then the user cancels their Lemon Squeezy subscription.
 - **Read-only against Lemon Squeezy.** Every call to the Lemon Squeezy API in this skill is a `GET`. Don't cancel, update, or delete anything there; cancellation after cutover is the user's decision, made per the checklist.
 - **Never print the Lemon Squeezy API key.** Read it from `LEMON_SQUEEZY_API_KEY`, never log it, never write it to a file, and never ask the user to paste it into the chat.
 - **Not run against a live store.** The scripts match the Lemon Squeezy [API reference](https://docs.lemonsqueezy.com/api) as of December 2026, but they haven't been run against a real store. If a request fails, or a field is missing or `null` where a script expects a value, read that object's page in the API reference, fix the type and the script to match, and tell the user what differed. Don't guess at field names, and don't drop rows silently: anything a script can't place goes in `needs-fixing.txt`.
@@ -426,9 +426,9 @@ Only for the Paddle-assisted path, once the specialist has confirmed the store i
 
 **Dates.** `current_period_ends_at` must be in the future on import day, so rerun Step 2 and this script just before import. An `active` subscription whose `renews_at` passed more than seven days ago isn't being billed by Lemon Squeezy, so it's left out. A `past_due` or `unpaid` subscription is in Lemon Squeezy's payment retries: rerun after it recovers to `active`, or move it to the customer-led path. A `paused` subscription whose `renews_at` has passed is left for the specialist. A subscription whose latest invoice is still `pending` has just renewed, so its period start and discount count are stale: rerun once it's paid. All of these land in `needs-fixing.txt`. Test-mode subscriptions are skipped.
 
-**Discounts.** A `once` discount was used up on the first invoice, so only `repeating` and `forever` redemptions carry over; a redeemed discount that's missing from the inventory is reported, since its duration is unknown. For `repeating`, `discount_remaining_cycles` is `duration_in_months` in billing cycles minus the cycles billed so far, counting `initial` and `renewal` invoices that were paid, even if refunded since; an `updated` invoice is a plan change, not a cycle. A discount whose cycles have all been billed is left off, so the row imports at full price. While a discount is still running, these go to `needs-fixing.txt`: a price that bills weekly or daily, a duration that doesn't divide evenly into cycles, no Paddle discount for it, a legacy-pricing discount on the same row (the template takes one), a plan change in the history (the cycle maths assumes one interval), and a `paused` status (invoices voided during the pause make the count unreliable). If a real export shows a paid $0 `initial` invoice at the start of a trial, exclude it from the count.
+**Discounts.** A `once` discount was used up on the first invoice, so only `repeating` and `forever` redemptions carry over; a redeemed discount that's missing from the inventory is reported, since its duration is unknown. For `repeating`, `discount_remaining_cycles` is `duration_in_months` in billing cycles minus the cycles billed so far, counting `initial` and `renewal` invoices that were paid, even if refunded since; an `updated` invoice is a plan change, not a cycle. A discount whose cycles have all been billed is left off, so the row imports at full price. While a discount is still running, these go to `needs-fixing.txt`: no Paddle discount for it, a legacy-pricing discount on the same row (the template takes one), and, for `repeating` only, a price that bills weekly or daily, a duration that doesn't divide evenly into cycles, a plan change in the history (the cycle maths assumes one interval), and a `paused` status (invoices voided during the pause make the count unreliable). If a real export shows a paid $0 `initial` invoice at the start of a trial, exclude it from the count.
 
-**PayPal and Indian cards.** `payment_processor` marks the PayPal rows, and the script sends them to the customer-led list. Nothing in the API marks the card's issuing country, so rows whose billing address is in India go there too, since renewals on India-issued cards are declined after import. Every other Stripe-processed subscription imports, including Google Pay, which has come through in a real export. The API leaves `card_brand` empty for wallet payments, so don't sort rows by it. The specialist's transfer result is final: rows it turns down go customer-led as well.
+**PayPal and Indian cards.** `payment_processor` marks the PayPal rows, and the script sends them to the customer-led list. Renewals on India-issued cards are declined after import, and the API doesn't give the card's issuing country, so the billing address stands in for it: rows with an address in India go to the customer-led list too. Check that list, since a customer in India paying with a foreign card can go back in the file, and an Indian card behind a foreign address imports and fails at renewal. Every other Stripe-processed subscription imports, including Google Pay, which has come through in a real export. The API leaves `card_brand` empty for wallet payments, so don't sort rows by it. The specialist's transfer result is final: rows it turns down go customer-led as well.
 
 The script reads `migration/addresses.json` and `migration/user-ids.json` (`{ "<email>": "<your user ID>" }`), so fix the inputs rather than the output and the import-day rerun stays complete. The template's column order may differ from the script's, so match it:
 
@@ -568,11 +568,7 @@ for (const { attributes: key } of inventory["license-keys"]) {
     ]);
   }
 }
-// A leading apostrophe stops a spreadsheet from running a cell as a formula.
-const csvCell = (v: unknown) => {
-  const text = String(v ?? "");
-  return `"${(/^[=+\-@]/.test(text) ? `'${text}` : text).replace(/"/g, '""')}"`;
-};
+const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
 const rows: Record<string, unknown>[] = [];
 const customerLed: string[] = [];
@@ -605,10 +601,10 @@ for (const { id, attributes: s } of inventory.subscriptions) {
   const address = addresses[String(s.order_id)];
   const rawCountry = address?.country?.trim().toUpperCase() ?? "";
   const country = rawCountry === "UK" ? "GB" : rawCountry;
-  // Nothing in the API gives the card's issuing country, so the billing address stands in for it.
   const notImportable =
     (s.payment_processor === "paypal" && "paid through PayPal") ||
-    (country === "IN" && "billing address in India: renewals on India-issued cards are declined");
+    (country === "IN" &&
+      "billing address in India, standing in for the card's country, which the API doesn't give: renewals on India-issued cards are declined");
   if (notImportable) {
     customerLed.push(`${id} (${s.user_email}): ${notImportable}`);
     continue;
@@ -657,9 +653,9 @@ for (const { id, attributes: s } of inventory.subscriptions) {
       } else if (legacyDiscountId) {
         discountProblem =
           "a running discount and a legacy-pricing discount: the template takes one";
-      } else if (invoices.some((i) => i.billing_reason === "updated")) {
+      } else if (!forever && invoices.some((i) => i.billing_reason === "updated")) {
         discountProblem = `discount ${lsDiscountId} is still running across a plan change, so count its remaining cycles by hand`;
-      } else if (status === "paused") {
+      } else if (!forever && status === "paused") {
         discountProblem = `discount ${lsDiscountId} is still running on a paused subscription, so count its remaining cycles by hand`;
       } else {
         discountId = paddleDiscountId;
@@ -760,7 +756,7 @@ console.log(
 );
 ```
 
-Only clean rows reach the file. Report the four counts and show `needs-fixing.txt` to the user, then fix the inputs and rerun. Rows in `follow-ups.txt` are in the file but import without a user ID, or without a license key because the order has more than one: neither holds up the billing import, so link them in the app from `subscription.imported` (Step 4) and the inventory. A missing price mapping means Step 3 missed a legacy price or a variant. Rows in `customer-led.txt`, and any row the specialist reports as untransferable, move through the customer-led path instead. The file holds customer data, so share it only through the channel the specialist gives you.
+Only clean rows reach the file. Report the four counts and show `needs-fixing.txt` to the user, then fix the inputs and rerun. Rows in `follow-ups.txt` are in the file but import without a user ID, or without a license key because the order has more than one: neither holds up the billing import, so link them in the app from `subscription.imported` (Step 4) and the inventory. A missing price mapping means Step 3 missed a legacy price or a variant. Rows in `customer-led.txt`, and any row the specialist reports as untransferable, move through the customer-led path instead. The file holds customer data, so share it only through the channel the specialist gives you, and open it as text rather than in a spreadsheet: values go to Paddle's import service as written, so a name or city starting with `=`, `+`, `-`, or `@` isn't escaped.
 
 ## Cut over
 
